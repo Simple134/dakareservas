@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useAppDataRealtime } from "@/src/hooks/useAppDataRealtime";
 import { leerAppDataTipo } from "@/src/lib/locales/fetch";
 import {
   cuentasPorCobrarDeLocales,
@@ -36,6 +37,16 @@ export function useCuentasLocales(uniqueId?: string) {
       });
     return () => controller.abort();
   }, [uniqueId, intento]);
+
+  // Un cambio en cualquier tipo relevante vuelve a calcular las cuentas, sin
+  // pasar por "cargando": la tabla no parpadea.
+  useAppDataRealtime(uniqueId, (cambio) => {
+    if (
+      cambio.tipo === null ||
+      ["locales", "reservas", "payments", "User"].includes(cambio.tipo)
+    )
+      setIntento((n) => n + 1);
+  });
 
   const reintentar = useCallback(() => {
     setEstado("cargando");

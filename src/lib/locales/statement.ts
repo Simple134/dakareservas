@@ -8,6 +8,24 @@ import {
   type Moneda,
 } from "@/src/lib/locales/moneda";
 
+/**
+ * `receipt_url` guarda la clave del archivo en el bucket (p. ej.
+ * `daka_system/payments/<uuid>-recibo.jpeg`), no una URL. Como `href` relativo
+ * caía en una ruta inexistente de la app («página no encontrada»), así que se
+ * sirve por `/api/erp/file`. Las URLs absolutas se respetan, salvo las del
+ * sistema anterior que traen `key` en el query.
+ */
+export function urlDeComprobante(valor: string): string {
+  if (/^https?:\/\//i.test(valor)) {
+    try {
+      const key = new URL(valor).searchParams.get("key");
+      if (key) return `/api/erp/file?key=${encodeURIComponent(key)}`;
+    } catch {}
+    return valor;
+  }
+  return `/api/erp/file?key=${encodeURIComponent(valor.replace(/^\/+/, ""))}`;
+}
+
 export type TipoPago = "separacion" | "inicial" | "cuota" | "capital" | "otro";
 export type MetodoPago =
   "transferencia" | "deposito" | "efectivo" | "tarjeta" | "cheque";
@@ -238,7 +256,9 @@ export function estadoDeCuentaDeLocal(
               { amount: monto, currency: p.data?.currency, tasa: TASA_USD_DOP },
               cuenta.moneda,
             ),
-        comprobante: p.data?.receipt_url ? String(p.data.receipt_url) : null,
+        comprobante: p.data?.receipt_url
+          ? urlDeComprobante(String(p.data.receipt_url))
+          : null,
       };
     });
 
@@ -255,7 +275,7 @@ export function estadoDeCuentaDeLocal(
     moneda: esMoneda(p.currency) ? p.currency : cuenta.moneda,
     fecha: p.date,
     montoAplicado: aplicadoEn(p, cuenta.moneda),
-    comprobante: p.receipt_url ?? null,
+    comprobante: p.receipt_url ? urlDeComprobante(p.receipt_url) : null,
   }));
 
   let saldo = cuenta.valor;

@@ -35,6 +35,8 @@ import { LocalesSection } from "@/src/components/projects/LocalesSection";
 import { ClientesSection } from "@/src/components/projects/ClientesSection";
 import { EditProjectModal } from "@/src/components/project/EditProjectModal";
 import { useErp } from "@/src/context/ErpContext";
+import { useAppDataRealtime } from "@/src/hooks/useAppDataRealtime";
+import { useCuentasLocales } from "@/src/hooks/useCuentasLocales";
 import { CuentasPorCobrarModule } from "@/src/components/project/CuentasPorCobrarModule";
 import { CuentasPorPagarModule } from "@/src/components/project/CuentasPorPagarModule";
 
@@ -95,6 +97,7 @@ export function ProjectContent({
   );
 
   const [cobradoLocales, setCobradoLocales] = useState({ USD: 0, DOP: 0 });
+  const [cobroTick, setCobroTick] = useState(0);
   const uniqueId = (division?.metadata?.unique_id as string) || "";
 
   // Se relee al cambiar de pestaña: un pago aprobado en Locales mueve el KPI.
@@ -114,11 +117,24 @@ export function ProjectContent({
           console.error("Error al cargar lo cobrado en locales:", error);
       });
     return () => controller.abort();
-  }, [uniqueId, selectedSection]);
+  }, [uniqueId, selectedSection, cobroTick]);
+
+  useAppDataRealtime(uniqueId || undefined, () => setCobroTick((n) => n + 1));
 
   // El presupuesto está en pesos, así que los dólares entran convertidos.
   const totalExecuted =
     cobradoFacturas + cobradoLocales.DOP + cobradoLocales.USD * TASA_USD_DOP;
+  /* Lo pendiente sale de las mismas filas que la pestaña "Por cobrar"
+   * (facturas de venta + locales vendidos). Antes era presupuesto menos
+   * cobrado, que contaba como pendiente lo que aún no se había facturado. */
+  const { cuentas: cuentasLocales } = useCuentasLocales(uniqueId || undefined);
+  const pendienteCobro =
+    salesInvoices.reduce((sum, inv) => sum + (inv.dueToPay || 0), 0) +
+    cuentasLocales.reduce(
+      (sum, c) =>
+        sum + (c.moneda === "USD" ? c.pendiente * TASA_USD_DOP : c.pendiente),
+      0,
+    );
   const hayCobroEnLocales = cobradoLocales.USD > 0 || cobradoLocales.DOP > 0;
 
   useEffect(() => {
@@ -384,9 +400,9 @@ export function ProjectContent({
           <KPICard
             kpi={{
               title: "Pendiente de cobro",
-              value: money(Math.max(project.totalBudget - totalExecuted, 0)),
+              value: money(pendienteCobro),
               icon: "Receipt",
-              hint: "Presupuesto que todavía no se ha cobrado",
+              hint: "Facturas y locales vendidos con saldo por cobrar",
             }}
           />
         </div>

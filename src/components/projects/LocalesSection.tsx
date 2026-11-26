@@ -2,6 +2,10 @@
 
 import { nombreDeLocal } from "@/src/lib/locales/nombre";
 import { useState, useEffect } from "react";
+import {
+  aplicarCambio,
+  useAppDataRealtime,
+} from "@/src/hooks/useAppDataRealtime";
 import { FileText, Pencil, CreditCard, BookOpen, X } from "lucide-react";
 import { Badge } from "@/src/components/ui/badge";
 import { Button } from "@/src/components/ui/button";
@@ -96,6 +100,18 @@ export function LocalesSection({
       })
       .catch((err) => console.error("Error fetching locales data:", err));
   }, [uniqueId]);
+
+  // Los cambios hechos desde otra sesión llegan por Realtime.
+  useAppDataRealtime(uniqueId || undefined, (cambio) => {
+    setLocalesData((prev) => aplicarCambio(prev, "locales", cambio));
+    setReservasData((prev) => aplicarCambio(prev, "reservas", cambio));
+    setClientesData((prev) => aplicarCambio(prev, "User", cambio));
+    setPaymentsData((prev) =>
+      aplicarCambio(prev, "payments", cambio).filter(
+        (p) => !esPagoEliminado(p),
+      ),
+    );
+  });
 
   const getReservaForLocal = (local: AppData): AppData | undefined =>
     reservasData.find((r) => r.data?.locales_id === local.data?.id);
