@@ -117,6 +117,24 @@ export type Database = {
         };
         Relationships: [];
       };
+      bancos: {
+        Row: {
+          id: number;
+          nombre: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: number;
+          nombre: string;
+          created_at?: string;
+        };
+        Update: {
+          id?: number;
+          nombre?: string;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
       product_allocations: {
         Row: {
           id: string;

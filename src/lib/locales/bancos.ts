@@ -1,4 +1,4 @@
-/** Bancos de la República Dominicana para elegir la cuenta que recibió un pago. */
+/** Lista de respaldo: la que se muestra mientras carga la tabla `bancos` o si falla. */
 export const BANCOS = [
   "Banco Popular Dominicano",
   "Banreservas",
@@ -12,6 +12,7 @@ export const BANCOS = [
   "Banco López de Haro",
   "Banco BDI",
   "Banco Ademi",
+  "Banco Lafise",
   "Asociación Popular de Ahorros y Préstamos",
   "Asociación Cibao de Ahorros y Préstamos",
 ] as const;

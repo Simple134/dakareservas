@@ -5,7 +5,7 @@ import { Pencil, Trash2 } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
 import { NativeSelect } from "@/src/components/ui/native-select";
-import { BANCOS } from "@/src/lib/locales/bancos";
+import { useBancos } from "@/src/lib/locales/useBancos";
 import { ConfirmDialog } from "@/src/components/ui/confirm-dialog";
 import { FieldError, Modal, ModalSection } from "@/src/components/ui/modal";
 import type { AppData } from "@/src/types/erp";
@@ -33,6 +33,8 @@ import {
   archivarPagoDeReserva,
   editarPagoDeReserva,
 } from "@/src/lib/locales/pagosReserva";
+
+const NUEVO_BANCO = "__nuevo__";
 
 const METODOS_RESERVA = [
   { value: "transfer", label: "Transferencia" },
@@ -123,6 +125,10 @@ export function LocalPaymentsModal({
   const [editando, setEditando] = useState<Edicion | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const [form, setForm] = useState(formularioVacio);
+  const { bancos, agregar: agregarBanco } = useBancos();
+  const [bancoNuevo, setBancoNuevo] = useState<string | null>(null);
+  const [errorBanco, setErrorBanco] = useState("");
+  const [guardandoBanco, setGuardandoBanco] = useState(false);
   const [archivo, setArchivo] = useState<File | null>(null);
   const [errores, setErrores] = useState<Record<string, string>>({});
   const [guardando, setGuardando] = useState(false);
@@ -202,6 +208,19 @@ export function LocalPaymentsModal({
     v: string,
   ) => setForm((f) => ({ ...f, [campo]: v }));
 
+  const guardarBancoNuevo = async () => {
+    setGuardandoBanco(true);
+    setErrorBanco("");
+    try {
+      cambiar("cuenta", await agregarBanco(bancoNuevo ?? ""));
+      setBancoNuevo(null);
+    } catch (e) {
+      setErrorBanco(e instanceof Error ? e.message : "No se pudo guardar.");
+    } finally {
+      setGuardandoBanco(false);
+    }
+  };
+
   const abrirFormulario = () => {
     setEditando(null);
     setForm({
@@ -212,6 +231,7 @@ export function LocalPaymentsModal({
     setArchivo(null);
     setErrores({});
     setAviso(null);
+    setBancoNuevo(null);
     setFormAbierto(true);
   };
 
@@ -759,24 +779,77 @@ export function LocalPaymentsModal({
                             onChange={(e) => cambiar("cuenta", e.target.value)}
                           />
                         ) : (
-                          <NativeSelect
-                            id={id}
-                            value={form.cuenta}
-                            onChange={(e) => cambiar("cuenta", e.target.value)}
-                          >
-                            <option value="">Sin especificar</option>
-                            {form.cuenta &&
-                              !BANCOS.some((b) => b === form.cuenta) && (
+                          <div className="space-y-2">
+                            <NativeSelect
+                              id={id}
+                              value={
+                                bancoNuevo === null ? form.cuenta : NUEVO_BANCO
+                              }
+                              onChange={(e) => {
+                                if (e.target.value === NUEVO_BANCO) {
+                                  setBancoNuevo("");
+                                  setErrorBanco("");
+                                } else {
+                                  setBancoNuevo(null);
+                                  cambiar("cuenta", e.target.value);
+                                }
+                              }}
+                            >
+                              <option value="">Sin especificar</option>
+                              {form.cuenta && !bancos.includes(form.cuenta) && (
                                 <option value={form.cuenta}>
                                   {form.cuenta}
                                 </option>
                               )}
-                            {BANCOS.map((b) => (
-                              <option key={b} value={b}>
-                                {b}
+                              {bancos.map((b) => (
+                                <option key={b} value={b}>
+                                  {b}
+                                </option>
+                              ))}
+                              <option value={NUEVO_BANCO}>
+                                Agregar otro banco…
                               </option>
-                            ))}
-                          </NativeSelect>
+                            </NativeSelect>
+                            {bancoNuevo !== null && (
+                              <div className="flex gap-2">
+                                <Input
+                                  aria-label="Nombre del banco nuevo"
+                                  value={bancoNuevo}
+                                  placeholder="Nombre del banco"
+                                  maxLength={80}
+                                  autoFocus
+                                  onChange={(e) =>
+                                    setBancoNuevo(e.target.value)
+                                  }
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                      e.preventDefault();
+                                      guardarBancoNuevo();
+                                    }
+                                  }}
+                                />
+                                <Button
+                                  type="button"
+                                  disabled={
+                                    guardandoBanco || !bancoNuevo.trim()
+                                  }
+                                  onClick={guardarBancoNuevo}
+                                >
+                                  Guardar
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  onClick={() => setBancoNuevo(null)}
+                                >
+                                  Cancelar
+                                </Button>
+                              </div>
+                            )}
+                            {errorBanco && (
+                              <FieldError>{errorBanco}</FieldError>
+                            )}
+                          </div>
                         )
                       }
                     </Campo>
