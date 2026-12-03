@@ -95,6 +95,11 @@ export function descargarPdf(bytes: Uint8Array, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** Lo único que wrapText/fitText piden a una fuente (pdf-lib o jsPDF). */
+export interface Medible {
+  widthOfTextAtSize(text: string, size: number): number;
+}
+
 /** Texto de cualquier cosa que llegue de la base: null y undefined son vacío. */
 const comoTexto = (v: unknown): string => (v == null ? "" : String(v));
 
@@ -107,7 +112,7 @@ const comoTexto = (v: unknown): string => (v == null ? "" : String(v));
  */
 export function wrapText(
   text: unknown,
-  font: PDFFont,
+  font: Medible,
   size: number,
   maxWidth: number,
 ): string[] {
@@ -150,17 +155,14 @@ export function wrapText(
  */
 export function fitText(
   text: unknown,
-  font: PDFFont,
+  font: Medible,
   size: number,
   maxWidth: number,
   { minSize = 6 }: { minSize?: number } = {},
 ): { text: string; size: number } {
   const limpio = sanitizePdfText(comoTexto(text)).replace(/\s+/g, " ").trim();
   let tam = size;
-  while (
-    tam > minSize &&
-    font.widthOfTextAtSize(limpio, tam) > maxWidth
-  ) {
+  while (tam > minSize && font.widthOfTextAtSize(limpio, tam) > maxWidth) {
     tam = Math.max(minSize, tam - 0.5);
   }
   if (font.widthOfTextAtSize(limpio, tam) <= maxWidth) {

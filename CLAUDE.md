@@ -115,6 +115,16 @@ PDF files live in `lib/` (root-level, not `src/lib/`):
 - `generateInvoicePDF.ts`, `generateQuotePDF.ts` — for ERP invoices/quotes
 - `generateCuentasPorCobrarPDF.ts`, `generateCuentasPorPagarPDF.ts` — for accounts modules
 
+Every text in a PDF goes through `wrapText` / `fitText` (`lib/pdfText.ts`) with an
+explicit column width, never a bare `drawText` with variable text: descriptions wrap
+(long tokens are cut by character), single-line cells shrink then truncate, and amounts are
+right-aligned in their column. Table rows go through `dibujarFila` so they paginate by
+their real height. Each generator exposes `construir*PDF` (bytes + filename, no DOM) next
+to the download wrapper. Run `npx tsx scripts/pdf-layout-check.ts` (writes sample PDFs to
+the scratchpad dir or the path you pass) before accepting any change in
+`lib/generate*PDF.ts` or `src/lib/generateLocalQuotePDF.ts`: it must report 0 overlaps and
+0 out-of-margin texts.
+
 Tax rate constants are in `lib/taxRates.ts`. Dominican Republic taxes: ITBIS 18%/16%, ISC 10%, CDT 2%. ISR retention (10%) is applied on vendor invoices.
 
 ### Key Domain Concepts

@@ -38,19 +38,26 @@ function Seccion({ titulo, s }: { titulo: string; s: StatementSection }) {
         </tr>
       )}
       {s.rows.map((r) => (
-        <tr key={r.accountId} className="border-b border-rule">
+        <tr
+          key={r.accountId}
+          className="border-b border-rule print:break-inside-avoid"
+        >
           <td className="tabular w-28 px-4 py-2 font-mono text-[0.75rem]">
             {r.code}
           </td>
-          <td className="px-4 py-2">{r.name}</td>
-          <td className="tabular px-4 py-2 text-right">{monto(r.amount)}</td>
+          <td className="px-4 py-2 [overflow-wrap:anywhere]">{r.name}</td>
+          <td className="tabular px-4 py-2 text-right whitespace-nowrap">
+            {monto(r.amount)}
+          </td>
         </tr>
       ))}
       <tr className="border-b border-rule font-semibold">
         <td colSpan={2} className="px-4 py-2">
           Total {titulo.toLowerCase()}
         </td>
-        <td className="tabular px-4 py-2 text-right">{monto(s.total)}</td>
+        <td className="tabular px-4 py-2 text-right whitespace-nowrap">
+          {monto(s.total)}
+        </td>
       </tr>
     </>
   );
@@ -58,8 +65,8 @@ function Seccion({ titulo, s }: { titulo: string; s: StatementSection }) {
 
 function Lienzo({ children }: { children: React.ReactNode }) {
   return (
-    <div className="overflow-hidden rounded-[12px] border border-rule bg-paper print:rounded-none print:border-0">
-      <div className="table-scroll">
+    <div className="overflow-hidden rounded-[12px] border border-rule bg-paper print:overflow-visible print:rounded-none print:border-0">
+      <div className="table-scroll print:overflow-visible">
         <table className="w-full text-[0.8125rem]">
           <tbody>{children}</tbody>
         </table>
@@ -117,7 +124,7 @@ function Balance() {
                 <td colSpan={2} className="px-4 py-2">
                   Resultado del período
                 </td>
-                <td className="tabular px-4 py-2 text-right">
+                <td className="tabular px-4 py-2 text-right whitespace-nowrap">
                   {monto(data.resultadoPeriodo)}
                 </td>
               </tr>
@@ -125,7 +132,7 @@ function Balance() {
                 <td colSpan={2} className="px-4 py-2.5">
                   Total pasivo + patrimonio + resultado
                 </td>
-                <td className="tabular px-4 py-2.5 text-right">
+                <td className="tabular px-4 py-2.5 text-right whitespace-nowrap">
                   {monto(data.totalPasivoPatrimonio)}
                 </td>
               </tr>
@@ -181,7 +188,7 @@ function Resultados() {
                 <td colSpan={2} className="px-4 py-2">
                   Utilidad bruta
                 </td>
-                <td className="tabular px-4 py-2 text-right">
+                <td className="tabular px-4 py-2 text-right whitespace-nowrap">
                   {monto(data.utilidadBruta)}
                 </td>
               </tr>
@@ -191,7 +198,7 @@ function Resultados() {
                   Resultado neto (ingresos − costos − gastos)
                 </td>
                 <td
-                  className={`tabular px-4 py-2.5 text-right ${data.utilidadNeta < 0 ? "text-danger" : ""}`}
+                  className={`tabular px-4 py-2.5 text-right whitespace-nowrap ${data.utilidadNeta < 0 ? "text-danger" : ""}`}
                 >
                   {monto(data.utilidadNeta)}
                 </td>

@@ -1,5 +1,14 @@
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
-import { descargarPdf } from "@/lib/pdfText";
+import {
+  celdaAjustada,
+  celdaEnvuelta,
+  descargarPdf,
+  dibujarAjustado,
+  dibujarFila,
+  dibujarLineas,
+  wrapText,
+  type Flujo,
+} from "@/lib/pdfText";
 
 export interface CuentaRowPDF {
   fecha: string;
@@ -19,45 +28,34 @@ export interface CuentasPorPagarPDFData {
   };
 }
 
-// ─── Page & layout constants ──────────────────────────────────────────────────
 const PAGE_W = 612;
 const PAGE_H = 792;
 const MARGIN = 40;
+const CONTENT_W = PAGE_W - MARGIN * 2;
 
-const C_FECHA = MARGIN;
-const C_DESC = 118;
-const C_MONTO_R = 452;
-const C_APLIC_R = 512;
-const C_PEND_R = PAGE_W - MARGIN;
+// Cada columna tiene ancho propio con 4 pt de hueco; los importes van a la
+// derecha y caben 12 dígitos con decimales.
+const COL_FECHA = { x: MARGIN, w: 56 };
+const COL_DESC = { x: 100, w: 226 };
+const COL_TOTAL = { x: 330, w: 78 };
+const COL_APLIC = { x: 412, w: 78 };
+const COL_PEND = { x: PAGE_W - MARGIN - 78, w: 78 };
 
 const BLACK = rgb(0, 0, 0);
 const GRAY = rgb(0.45, 0.45, 0.45);
 const GOLD = rgb(0.55, 0.42, 0.08);
 const GREEN = rgb(0.1, 0.48, 0.15);
-const ORANGE = rgb(0.8, 0.35, 0.0);
+const BALANCE = rgb(0.8, 0.35, 0.0);
 const LGRAY = rgb(0.75, 0.75, 0.75);
 
 type Page = ReturnType<PDFDocument["addPage"]>;
-type Font = Awaited<ReturnType<PDFDocument["embedFont"]>>;
+type Columna = { x: number; w: number };
 
 const fmt = (n: number) =>
-  `$${n.toLocaleString("en-US", {
+  `$${(Number(n) || 0).toLocaleString("en-US", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
-
-function rText(
-  page: Page,
-  text: string,
-  rightX: number,
-  y: number,
-  size: number,
-  font: Font,
-  color = BLACK,
-) {
-  const w = font.widthOfTextAtSize(text, size);
-  page.drawText(text, { x: rightX - w, y, size, font, color });
-}
 
 function hLine(page: Page, y: number, color = LGRAY, thick = 0.5) {
   page.drawLine({
@@ -68,44 +66,9 @@ function hLine(page: Page, y: number, color = LGRAY, thick = 0.5) {
   });
 }
 
-function wrapText(
-  text: string,
-  maxW: number,
-  size: number,
-  font: Font,
-): string[] {
-  const words = text.split(" ");
-  const lines: string[] = [];
-  let current = "";
-
-  for (const word of words) {
-    const candidate = current ? `${current} ${word}` : word;
-    if (font.widthOfTextAtSize(candidate, size) <= maxW) {
-      current = candidate;
-    } else {
-      if (current) lines.push(current);
-      if (font.widthOfTextAtSize(word, size) > maxW) {
-        let chunk = "";
-        for (const ch of word) {
-          if (font.widthOfTextAtSize(chunk + ch, size) <= maxW) {
-            chunk += ch;
-          } else {
-            if (chunk) lines.push(chunk);
-            chunk = ch;
-          }
-        }
-        current = chunk;
-      } else {
-        current = word;
-      }
-    }
-  }
-  if (current) lines.push(current);
-  return lines.length ? lines : [""];
-}
-
 export async function construirCuentasPorPagarPDF(data: CuentasPorPagarPDFData) {
-  const { projectName, rows, totals } = data;
+  const { rows, totals } = data;
+  const projectName = data.projectName ?? "";
 
   const pdfDoc = await PDFDocument.create();
   const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
@@ -119,16 +82,11 @@ export async function construirCuentasPorPagarPDF(data: CuentasPorPagarPDFData) 
 
   const LINE_H = 12;
   const ROW_PAD = 8;
-  const MIN_Y = MARGIN + 70;
-  const MAX_DESC_W = 240;
+  const MIN_Y = MARGIN + 40;
+  const S = 8;
 
-  function drawPageHeader(
-    page: Page,
-    pageNum: number,
-    totalPgs: number,
-  ): number {
+  const drawPageHeader = (page: Page): number => {
     let y = PAGE_H - MARGIN;
-
     page.drawText("DAKA DOMINICANA SRL", {
       x: MARGIN,
       y,
@@ -136,7 +94,6 @@ export async function construirCuentasPorPagarPDF(data: CuentasPorPagarPDFData) 
       font: fontBold,
       color: BLACK,
     });
-
     const titleX = PAGE_W - MARGIN - 185;
     page.drawText("ESTADO DE CUENTA POR PAGAR", {
       x: titleX,
@@ -170,13 +127,6 @@ export async function construirCuentasPorPagarPDF(data: CuentasPorPagarPDFData) 
       font,
       color: GRAY,
     });
-    page.drawText(`${pageNum} Pag ${totalPgs}`, {
-      x: titleX,
-      y,
-      size: 8,
-      font,
-      color: GRAY,
-    });
 
     y -= 12;
     page.drawText("RNC:  132139313", {
@@ -189,11 +139,12 @@ export async function construirCuentasPorPagarPDF(data: CuentasPorPagarPDFData) 
 
     y -= 14;
     hLine(page, y, LGRAY, 0.5);
-
     return y;
-  }
+  };
 
-  function drawInfoBox(page: Page, y: number): number {
+  // Recuadro de la primera página: el proyecto se parte si es largo y los tres
+  // importes ocupan un tercio del ancho cada uno.
+  const drawInfoBox = (page: Page, y: number): number => {
     y -= 10;
     page.drawText("DAKA DOMINICANA", {
       x: MARGIN,
@@ -204,12 +155,13 @@ export async function construirCuentasPorPagarPDF(data: CuentasPorPagarPDFData) 
     });
 
     y -= 14;
-    const BOX_H = 50;
+    const projectLines = wrapText(projectName, font, 8, CONTENT_W - 66);
+    const boxH = 50 + (projectLines.length - 1) * 10;
     page.drawRectangle({
       x: MARGIN,
-      y: y - BOX_H,
-      width: PAGE_W - MARGIN * 2,
-      height: BOX_H,
+      y: y - boxH,
+      width: CONTENT_W,
+      height: boxH,
       borderColor: BLACK,
       borderWidth: 0.8,
       color: rgb(1, 1, 1),
@@ -223,185 +175,175 @@ export async function construirCuentasPorPagarPDF(data: CuentasPorPagarPDFData) 
       font: fontBold,
       color: BLACK,
     });
-    page.drawText(
-      projectName.length > 60 ? `${projectName.slice(0, 57)}…` : projectName,
-      { x: MARGIN + 58, y: r1y, size: 8, font, color: BLACK },
-    );
-
-    const r2y = y - 30;
-    page.drawText("Total Compras:", {
-      x: MARGIN + 8,
-      y: r2y,
-      size: 8,
-      font: fontBold,
-      color: BLACK,
-    });
-    page.drawText(fmt(totals.montoTotal), {
-      x: MARGIN + 90,
-      y: r2y,
-      size: 8,
+    dibujarLineas(page, projectLines, {
+      x: MARGIN + 58,
+      y: r1y,
       font,
-      color: BLACK,
-    });
-
-    page.drawText("Total Pagado:", {
-      x: MARGIN + 200,
-      y: r2y,
       size: 8,
-      font: fontBold,
-      color: BLACK,
-    });
-    page.drawText(fmt(totals.montoAplicado), {
-      x: MARGIN + 278,
-      y: r2y,
-      size: 8,
-      font,
-      color: GREEN,
+      lineHeight: 10,
     });
 
-    page.drawText("Balance por Pagar:", {
-      x: MARGIN + 370,
-      y: r2y,
-      size: 8,
-      font: fontBold,
-      color: BLACK,
-    });
-    page.drawText(fmt(totals.balancePendiente), {
-      x: MARGIN + 462,
-      y: r2y,
-      size: 8,
-      font,
-      color: ORANGE,
+    const r2y = r1y - 16 - (projectLines.length - 1) * 10;
+    const kpis: [string, number, ReturnType<typeof rgb>][] = [
+      ["Total Compras:", totals.montoTotal, BLACK],
+      ["Total Pagado:", totals.montoAplicado, GREEN],
+      ["Balance por Pagar:", totals.balancePendiente, BALANCE],
+    ];
+    kpis.forEach(([label, value, color], i) => {
+      const gx = MARGIN + 8 + i * 168;
+      dibujarAjustado(page, label, {
+        x: gx,
+        y: r2y,
+        width: 68,
+        font: fontBold,
+        size: 8,
+      });
+      dibujarAjustado(page, fmt(value), {
+        x: gx + 72,
+        y: r2y,
+        width: 90,
+        font,
+        size: 8,
+        color,
+        minSize: 5,
+      });
     });
 
-    return y - BOX_H - 14;
-  }
+    return y - boxH - 14;
+  };
 
-  function drawTableHeader(page: Page, y: number): number {
-    const S = 8;
-    page.drawText("Fecha", {
-      x: C_FECHA,
-      y,
-      size: S,
-      font: fontBold,
-      color: BLACK,
-    });
-    page.drawText("Descripción", {
-      x: C_DESC,
-      y,
-      size: S,
-      font: fontBold,
-      color: BLACK,
-    });
-    rText(page, "Monto Total", C_MONTO_R, y, S, fontBold, BLACK);
-    rText(page, "Monto Pagado", C_APLIC_R, y, S, fontBold, BLACK);
-    rText(page, "Blce Pendiente", C_PEND_R, y, S, fontBold, BLACK);
-
-    y -= 4;
-    hLine(page, y, BLACK, 0.8);
-    return y - 4;
-  }
-
-  const totalPages = Math.max(1, Math.ceil(rows.length / 20));
+  const drawTableHeader = (page: Page, y: number): number => {
+    const head = (
+      label: string,
+      c: Columna,
+      align: "left" | "right" = "left",
+    ) =>
+      dibujarAjustado(page, label, {
+        x: c.x,
+        y,
+        width: c.w,
+        font: fontBold,
+        size: S,
+        align,
+      });
+    head("Fecha", COL_FECHA);
+    head("Descripción", COL_DESC);
+    head("Monto Total", COL_TOTAL, "right");
+    head("Monto Pagado", COL_APLIC, "right");
+    head("Blce Pendiente", COL_PEND, "right");
+    hLine(page, y - 4, BLACK, 0.8);
+    return y - 8;
+  };
 
   let page = pdfDoc.addPage([PAGE_W, PAGE_H]);
-  let pageNum = 1;
-
-  let y = drawPageHeader(page, pageNum, totalPages);
+  const flujo: Flujo = { page, y: 0 };
+  let y = drawPageHeader(page);
   y = drawInfoBox(page, y);
   y = drawTableHeader(page, y);
+  flujo.y = y - ROW_PAD / 2;
 
-  const S = 8;
-
-  rows.forEach((row) => {
-    const descLines = wrapText(row.descripcion, MAX_DESC_W, S, font);
-    const rowHeight = ROW_PAD + descLines.length * LINE_H;
-
-    if (y - rowHeight < MIN_Y) {
-      page = pdfDoc.addPage([PAGE_W, PAGE_H]);
-      pageNum++;
-      y = PAGE_H - MARGIN;
-      page.drawText("ESTADO DE CUENTA POR PAGAR — continuación", {
-        x: MARGIN,
-        y,
-        size: 8,
-        font: fontBold,
-        color: GRAY,
-      });
-      rText(
-        page,
-        `Pág. ${pageNum} / ${totalPages}`,
-        PAGE_W - MARGIN,
-        y,
-        8,
-        font,
-        GRAY,
-      );
-      y -= 14;
-      hLine(page, y, LGRAY);
-      y -= 8;
-      y = drawTableHeader(page, y);
-    }
-
-    const rowY = y - ROW_PAD / 2;
-
-    page.drawText(row.fecha, {
-      x: C_FECHA,
-      y: rowY,
-      size: S,
-      font,
+  const nuevaPagina = (f: Flujo) => {
+    page = pdfDoc.addPage([PAGE_W, PAGE_H]);
+    f.page = page;
+    let ny = PAGE_H - MARGIN;
+    page.drawText("ESTADO DE CUENTA POR PAGAR — continuación", {
+      x: MARGIN,
+      y: ny,
+      size: 8,
+      font: fontBold,
       color: GRAY,
     });
-    rText(page, fmt(row.montoTotal), C_MONTO_R, rowY, S, font, BLACK);
-    rText(
-      page,
-      fmt(row.montoAplicado),
-      C_APLIC_R,
-      rowY,
-      S,
-      font,
-      row.montoAplicado > 0 ? GREEN : GRAY,
-    );
-    rText(
-      page,
-      fmt(row.balancePendiente),
-      C_PEND_R,
-      rowY,
-      S,
-      font,
-      row.balancePendiente > 0 ? ORANGE : GRAY,
-    );
+    ny -= 14;
+    hLine(page, ny, LGRAY);
+    ny -= 8;
+    f.y = drawTableHeader(page, ny) - ROW_PAD / 2;
+  };
+  const paginaY = PAGE_H - MARGIN - 14 - 8 - 8 - ROW_PAD / 2;
 
-    descLines.forEach((line, li) => {
-      page.drawText(line, {
-        x: C_DESC,
-        y: rowY - li * LINE_H,
-        size: S,
-        font,
-        color: BLACK,
+  for (const row of rows) {
+    const base = { font, size: S };
+    const money = (n: number, color: ReturnType<typeof rgb>, c: Columna) =>
+      celdaAjustada(fmt(n), {
+        ...base,
+        x: c.x,
+        width: c.w,
+        align: "right",
+        color,
+        minSize: 5,
       });
-    });
+    dibujarFila(
+      flujo,
+      [
+        celdaAjustada(row.fecha, {
+          ...base,
+          x: COL_FECHA.x,
+          width: COL_FECHA.w,
+          color: GRAY,
+        }),
+        celdaEnvuelta(row.descripcion, {
+          ...base,
+          x: COL_DESC.x,
+          width: COL_DESC.w,
+          color: BLACK,
+        }),
+        money(row.montoTotal, BLACK, COL_TOTAL),
+        money(
+          row.montoAplicado,
+          row.montoAplicado > 0 ? GREEN : GRAY,
+          COL_APLIC,
+        ),
+        money(
+          row.balancePendiente,
+          row.balancePendiente > 0 ? BALANCE : GRAY,
+          COL_PEND,
+        ),
+      ],
+      { lineHeight: LINE_H, minY: MIN_Y, paginaY, nuevaPagina },
+    );
+    flujo.y -= ROW_PAD / 2;
+  }
 
-    y -= rowHeight;
-  });
-
-  y -= 4;
+  // Fila de totales: si no cabe bajo la última fila, va a una página nueva.
+  if (flujo.y - 30 < MARGIN) nuevaPagina(flujo);
+  page = flujo.page;
+  y = flujo.y + ROW_PAD / 2 - 4;
   hLine(page, y, BLACK, 0.8);
   y -= 14;
 
   page.drawText("TOTAL", {
-    x: C_FECHA,
+    x: COL_FECHA.x,
     y,
     size: S,
     font: fontBold,
     color: BLACK,
   });
-  rText(page, fmt(totals.montoTotal), C_MONTO_R, y, S, fontBold, BLACK);
-  rText(page, fmt(totals.montoAplicado), C_APLIC_R, y, S, fontBold, GREEN);
-  rText(page, fmt(totals.balancePendiente), C_PEND_R, y, S, fontBold, ORANGE);
+  const total = (n: number, color: ReturnType<typeof rgb>, c: Columna) =>
+    dibujarAjustado(page, fmt(n), {
+      x: c.x,
+      y,
+      width: c.w,
+      font: fontBold,
+      size: S,
+      color,
+      align: "right",
+      minSize: 5,
+    });
+  total(totals.montoTotal, BLACK, COL_TOTAL);
+  total(totals.montoAplicado, GREEN, COL_APLIC);
+  total(totals.balancePendiente, BALANCE, COL_PEND);
 
-  y -= 14;
-  hLine(page, y + 10, LGRAY, 0.4);
+  // «N Pag M» se estampa al final, cuando ya se sabe cuántas páginas hay.
+  const pages = pdfDoc.getPages();
+  pages.forEach((p, i) => {
+    const label = `${i + 1} Pag ${pages.length}`;
+    p.drawText(label, {
+      x: PAGE_W - MARGIN - font.widthOfTextAtSize(label, 8),
+      y: i === 0 ? PAGE_H - MARGIN - 26 : PAGE_H - MARGIN,
+      size: 8,
+      font,
+      color: GRAY,
+    });
+  });
 
   const safeName = projectName
     .replace(/\s+/g, "_")

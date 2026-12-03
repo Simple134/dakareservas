@@ -1,5 +1,14 @@
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
-import { descargarPdf } from "@/lib/pdfText";
+import {
+  celdaAjustada,
+  celdaEnvuelta,
+  descargarPdf,
+  dibujarAjustado,
+  dibujarFila,
+  dibujarLineas,
+  wrapText,
+  type Flujo,
+} from "@/lib/pdfText";
 import type {
   InvoiceItem,
   PendingRecordElement,
@@ -34,19 +43,24 @@ export async function construirInvoicePDF(data: InvoicePDFData) {
     category = "",
   } = data;
 
-  // Create a new PDF document
   const pdfDoc = await PDFDocument.create();
-  const page = pdfDoc.addPage([612, 792]); // Letter size: 8.5" x 11"
-
-  // Embed fonts
+  let page = pdfDoc.addPage([612, 792]); // Carta
   const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
   const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+  const black = rgb(0, 0, 0);
 
   const { width, height } = page.getSize();
   const margin = 50;
+  const right = width - margin;
+  const contentW = right - margin;
   let yPosition = height - margin;
 
-  // Prepare invoice data
+  const money = (n: number) =>
+    (Number(n) || 0).toLocaleString("en-US", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+
   const internalNumber = `0000000${invoice.id}`.slice(-8);
   // En ventas el taxId es el NCF y se imprime en su propia línea.
   const ncf = isSell ? invoice.taxId || "" : "";
@@ -62,162 +76,67 @@ export async function construirInvoicePDF(data: InvoicePDFData) {
     year: "numeric",
   });
 
-  // Company Header (centered)
-  page.drawText("DAKA DOMINICANA SRL", {
-    x: width / 2 - 70,
-    y: yPosition,
-    size: 12,
-    font: fontBold,
-    color: rgb(0, 0, 0),
-  });
-
+  const centered = (text: string, y: number, f: typeof font, size: number) => {
+    const w = Math.min(f.widthOfTextAtSize(text, size), contentW);
+    dibujarAjustado(page, text, {
+      x: width / 2 - w / 2,
+      y,
+      width: w,
+      font: f,
+      size,
+    });
+  };
+  centered("DAKA DOMINICANA SRL", yPosition, fontBold, 12);
   yPosition -= 15;
-  page.drawText("Av. Universitaria Plaza Daka modulo 201", {
-    x: width / 2 - 100,
-    y: yPosition,
-    size: 9,
-    font,
-    color: rgb(0, 0, 0),
-  });
-
+  centered("Av. Universitaria Plaza Daka modulo 201", yPosition, font, 9);
   yPosition -= 12;
-  page.drawText("Telefono: 849-885-2555 / 829-673-6200", {
-    x: width / 2 - 95,
-    y: yPosition,
-    size: 9,
-    font,
-    color: rgb(0, 0, 0),
-  });
-
+  centered("Telefono: 849-885-2555 / 829-673-6200", yPosition, font, 9);
   yPosition -= 12;
-  page.drawText("RNC: 132139313", {
-    x: width / 2 - 40,
-    y: yPosition,
-    size: 9,
-    font,
-    color: rgb(0, 0, 0),
-  });
-
+  centered("RNC: 132139313", yPosition, font, 9);
   yPosition -= 30;
+
+  // Cada dato de la cabecera se parte al ancho de la página y deja 15 pt
+  // bajo su última línea.
+  const emit = (text: string, f: typeof font, size: number) => {
+    const last = dibujarLineas(page, wrapText(text, f, size, contentW), {
+      x: margin,
+      y: yPosition,
+      font: f,
+      size,
+      lineHeight: size + 2,
+    });
+    yPosition = last - 15;
+  };
 
   // Leyenda que exige la DGII en las facturas de crédito fiscal (B01).
   if (isSell) {
-    page.drawText("FACTURA VÁLIDA PARA CRÉDITO FISCAL", {
-      x: margin,
-      y: yPosition,
-      size: 10,
-      font: fontBold,
-      color: rgb(0, 0, 0),
-    });
-    yPosition -= 15;
-
-    if (ncf) {
-      page.drawText(`NCF: ${ncf}`, {
-        x: margin,
-        y: yPosition,
-        size: 10,
-        font: fontBold,
-        color: rgb(0, 0, 0),
-      });
-      yPosition -= 15;
-    }
+    emit("FACTURA VÁLIDA PARA CRÉDITO FISCAL", fontBold, 10);
+    if (ncf) emit(`NCF: ${ncf}`, fontBold, 10);
   }
 
-  // Invoice Number and Details (left-aligned)
-  page.drawText(fullInvoiceNumber, {
-    x: margin,
-    y: yPosition,
-    size: 10,
-    font,
-    color: rgb(0, 0, 0),
-  });
-
-  yPosition -= 15;
-  page.drawText(`Emisión : ${invoiceDate}`, {
-    x: margin,
-    y: yPosition,
-    size: 9,
-    font,
-    color: rgb(0, 0, 0),
-  });
-
-  yPosition -= 15;
   const clientName =
-    beneficiary?.name || `Beneficiario ${invoice.beneficiaryId}`;
-  page.drawText(`Cliente: ${clientName}`, {
-    x: margin,
-    y: yPosition,
-    size: 9,
-    font,
-    color: rgb(0, 0, 0),
-  });
+    beneficiary?.name || `Beneficiario ${invoice.beneficiaryId ?? ""}`;
+  emit(fullInvoiceNumber, font, 10);
+  emit(`Emisión : ${invoiceDate}`, font, 9);
+  emit(`Cliente: ${clientName}`, font, 9);
+  emit(`RNC: ${beneficiary?.taxId ?? ""}`, font, 9);
+  if (invoice.reference) emit(`Nº Comprobante: ${invoice.reference}`, font, 9);
+  emit(`Tipo: Factura de ${isSell ? "Venta" : "Compra"}`, font, 9);
+  if (projectName) emit(`Proyecto: ${projectName}`, font, 9);
+  if (category) emit(`Categoría: ${category}`, font, 9);
 
-  yPosition -= 15;
-  const clientRNC = beneficiary?.taxId || "";
-  page.drawText(`RNC: ${clientRNC}`, {
-    x: margin,
-    y: yPosition,
-    size: 9,
-    font,
-    color: rgb(0, 0, 0),
-  });
+  yPosition += 15 - 25;
 
-  if (invoice.reference) {
-    yPosition -= 15;
-    page.drawText(`Nº Comprobante: ${invoice.reference}`, {
-      x: margin,
-      y: yPosition,
-      size: 9,
-      font,
-      color: rgb(0, 0, 0),
-    });
-  }
-
-  yPosition -= 15;
-  page.drawText(`Tipo: Factura de ${isSell ? "Venta" : "Compra"}`, {
-    x: margin,
-    y: yPosition,
-    size: 9,
-    font,
-    color: rgb(0, 0, 0),
-  });
-
-  if (projectName) {
-    yPosition -= 15;
-    page.drawText(`Proyecto: ${projectName}`, {
-      x: margin,
-      y: yPosition,
-      size: 9,
-      font,
-      color: rgb(0, 0, 0),
-    });
-  }
-
-  if (category) {
-    yPosition -= 15;
-    page.drawText(`Categoría: ${category}`, {
-      x: margin,
-      y: yPosition,
-      size: 9,
-      font,
-      color: rgb(0, 0, 0),
-    });
-  }
-
-  yPosition -= 25;
-
-  // Draw dashed line
   const drawDashedLine = (y: number) => {
     const dashLength = 5;
     const gapLength = 3;
     let currentX = margin;
-
-    while (currentX < width - margin) {
+    while (currentX < right) {
       page.drawLine({
         start: { x: currentX, y },
-        end: { x: Math.min(currentX + dashLength, width - margin), y },
+        end: { x: Math.min(currentX + dashLength, right), y },
         thickness: 0.5,
-        color: rgb(0, 0, 0),
+        color: black,
       });
       currentX += dashLength + gapLength;
     }
@@ -226,441 +145,212 @@ export async function construirInvoicePDF(data: InvoicePDFData) {
   drawDashedLine(yPosition);
   yPosition -= 15;
 
-  // Table Header
-  const colDescX = margin;
-  const colItbisX = width - margin - 160;
-  const colTotalX = width - margin - 80;
+  // Columnas con ancho propio; los importes van a la derecha.
+  const colDesc = { x: margin, w: 312 };
+  const colItbis = { x: margin + 316, w: 96 };
+  const colTotal = { x: margin + 416, w: 96 };
 
-  page.drawText("Descripción", {
-    x: colDescX,
-    y: yPosition,
-    size: 9,
-    font: fontBold,
-    color: rgb(0, 0, 0),
-  });
+  const drawTableHeader = (y: number) => {
+    dibujarAjustado(page, "Descripción", {
+      x: colDesc.x,
+      y,
+      width: colDesc.w,
+      font: fontBold,
+      size: 9,
+    });
+    dibujarAjustado(page, "ITBIS", {
+      x: colItbis.x,
+      y,
+      width: colItbis.w,
+      font: fontBold,
+      size: 9,
+      align: "right",
+    });
+    dibujarAjustado(page, "Impreso", {
+      x: colTotal.x,
+      y,
+      width: colTotal.w,
+      font: fontBold,
+      size: 9,
+      align: "right",
+    });
+    return y - 15;
+  };
+  yPosition = drawTableHeader(yPosition);
 
-  page.drawText("ITBIS", {
-    x: colItbisX,
-    y: yPosition,
-    size: 9,
-    font: fontBold,
-    color: rgb(0, 0, 0),
-  });
+  const flujo: Flujo = { page, y: yPosition };
+  const minY = 60;
+  const nuevaPagina = (f: Flujo) => {
+    page = pdfDoc.addPage([612, 792]);
+    f.page = page;
+    f.y = height - margin;
+  };
+  const nuevaPaginaTabla = (f: Flujo) => {
+    nuevaPagina(f);
+    f.y = drawTableHeader(f.y);
+  };
 
-  page.drawText("Impreso", {
-    x: colTotalX,
-    y: yPosition,
-    size: 9,
-    font: fontBold,
-    color: rgb(0, 0, 0),
-  });
-
-  yPosition -= 15;
-
-  // Items
   let subtotal = 0;
   let totalItbis = 0;
 
   elements.forEach((element) => {
-    const description =
-      element.description.length > 55
-        ? element.description.substring(0, 55) + "..."
-        : element.description;
-
-    const itemSubtotal = element.quantity * element.price;
+    const itemSubtotal = (element.quantity ?? 0) * (element.price ?? 0);
     subtotal += itemSubtotal;
-
-    // Calculate per-element ITBIS using local tax rates map
-    const taxRateId = element.taxes?.[0]?.taxRateId ?? 0;
-    const rate = getTaxRateById(taxRateId);
+    const rate = getTaxRateById(element.taxes?.[0]?.taxRateId ?? 0);
     const itemItbis = itemSubtotal * rate;
     totalItbis += itemItbis;
 
-    const itemTotal = itemSubtotal + itemItbis;
-
-    // Check if we need a new page
-    if (yPosition < 150) {
-      pdfDoc.addPage([612, 792]);
-      yPosition = height - margin;
-    }
-
-    page.drawText(description, {
-      x: colDescX,
-      y: yPosition,
-      size: 9,
-      font,
-      color: rgb(0, 0, 0),
-    });
-
-    // ITBIS per element
-    page.drawText(
-      `$${itemItbis.toLocaleString("en-US", {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      })}`,
+    const base = { font, size: 9 };
+    dibujarFila(
+      flujo,
+      [
+        celdaEnvuelta(element.description, {
+          ...base,
+          x: colDesc.x,
+          width: colDesc.w,
+        }),
+        celdaAjustada(`$${money(itemItbis)}`, {
+          ...base,
+          x: colItbis.x,
+          width: colItbis.w,
+          align: "right",
+          minSize: 6,
+        }),
+        celdaAjustada(`$${money(itemSubtotal + itemItbis)}`, {
+          ...base,
+          x: colTotal.x,
+          width: colTotal.w,
+          align: "right",
+          minSize: 6,
+        }),
+      ],
       {
-        x: colItbisX,
-        y: yPosition,
-        size: 9,
-        font,
-        color: rgb(0, 0, 0),
+        lineHeight: 11,
+        minY,
+        paginaY: height - margin - 15,
+        nuevaPagina: nuevaPaginaTabla,
       },
     );
-
-    // Total per element (subtotal + itbis)
-    page.drawText(
-      `$${itemTotal.toLocaleString("en-US", {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      })}`,
-      {
-        x: colTotalX,
-        y: yPosition,
-        size: 9,
-        font,
-        color: rgb(0, 0, 0),
-      },
-    );
-
-    yPosition -= 15;
+    flujo.y -= 4;
   });
 
-  yPosition -= 10;
-  drawDashedLine(yPosition);
-  yPosition -= 20;
-
-  // Totals section (right-aligned) — consistent label/amount positions for all rows
-  const rightColumnX = width - margin - 200;
-  const amountColumnX = width - margin - 50;
-
-  // SUBTOTAL
-  page.drawText("SUBTOTAL", {
-    x: rightColumnX,
-    y: yPosition,
-    size: 10,
-    font,
-    color: rgb(0, 0, 0),
-  });
-
-  page.drawText(
-    `RD$${subtotal.toLocaleString("en-US", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })}`,
-    {
-      x: amountColumnX,
-      y: yPosition,
-      size: 10,
-      font,
-      color: rgb(0, 0, 0),
-    },
-  );
-
-  yPosition -= 15;
-
-  // ITBIS — hide for 2% retention (total is subtotal-only)
+  // Totales: se arma la lista de filas para medir el bloque y no partirlo.
   const is2PercentRetention =
     applyRetention && retentionRate > 0 && retentionRate < 0.1;
+  const is10Percent =
+    applyRetention && retentionRate >= 0.1 && retentionRate < 0.3;
+  const pct = `${(retentionRate * 100).toFixed(0)}%`;
+
+  type Fila = {
+    label?: string;
+    amount?: string;
+    bold?: boolean;
+    size?: number;
+    adv: number;
+    dashed?: boolean;
+  };
+  const filas: Fila[] = [{ label: "SUBTOTAL", amount: `RD$${money(subtotal)}`, adv: 15 }];
   if (totalItbis > 0 && !is2PercentRetention) {
-    page.drawText("ITBIS", {
-      x: rightColumnX,
-      y: yPosition,
-      size: 10,
-      font,
-      color: rgb(0, 0, 0),
-    });
-
-    page.drawText(
-      `RD$${totalItbis.toLocaleString("en-US", {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      })}`,
-      {
-        x: amountColumnX,
-        y: yPosition,
-        size: 10,
-        font,
-        color: rgb(0, 0, 0),
-      },
-    );
-
-    yPosition -= 20;
+    filas.push({ label: "ITBIS", amount: `RD$${money(totalItbis)}`, adv: 20 });
   }
-
-  let retentionAmount = 0;
   let itbisRetenido = 0;
-  const retLabelX = rightColumnX;
-  const retAmountX = amountColumnX;
-
+  let retentionAmount = 0;
   if (applyRetention && retentionRate > 0) {
-    const is10Percent = retentionRate >= 0.1 && retentionRate < 0.3;
-    const is30Percent = retentionRate >= 0.3;
-    // is2Percent = retentionRate > 0 && retentionRate < 0.1
-
     if (is10Percent) {
-      // 10%: Full retention — Total Facturado, Itbis Retenido, ISR Retenido
-      const totalFacturado = subtotal + totalItbis;
-
-      page.drawText("Total Facturado", {
-        x: retLabelX,
-        y: yPosition,
-        size: 10,
-        font: fontBold,
-        color: rgb(0, 0, 0),
-      });
-
-      page.drawText(
-        `RD$${totalFacturado.toLocaleString("en-US", {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
-        })}`,
-        {
-          x: retAmountX,
-          y: yPosition,
-          size: 10,
-          font: fontBold,
-          color: rgb(0, 0, 0),
-        },
-      );
-
-      yPosition -= 18;
-
-      // Itbis Retenido (100% of ITBIS)
       itbisRetenido = totalItbis;
-
-      page.drawText("Itbis Retenido", {
-        x: retLabelX,
-        y: yPosition,
-        size: 10,
-        font,
-        color: rgb(0, 0, 0),
-      });
-
-      page.drawText(
-        `-RD$${itbisRetenido.toLocaleString("en-US", {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
-        })}`,
-        {
-          x: retAmountX,
-          y: yPosition,
-          size: 10,
-          font,
-          color: rgb(0, 0, 0),
-        },
-      );
-
-      yPosition -= 18;
-
-      // ISR Retenido (subtotal * retentionRate)
       retentionAmount = subtotal * retentionRate;
-
-      page.drawText(`ISR Retenido (${(retentionRate * 100).toFixed(0)}%)`, {
-        x: retLabelX,
-        y: yPosition,
-        size: 10,
-        font,
-        color: rgb(0, 0, 0),
-      });
-
-      page.drawText(
-        `-RD$${retentionAmount.toLocaleString("en-US", {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
-        })}`,
-        {
-          x: retAmountX,
-          y: yPosition,
-          size: 10,
-          font,
-          color: rgb(0, 0, 0),
-        },
+      filas.push(
+        { label: "Total Facturado", amount: `RD$${money(subtotal + totalItbis)}`, bold: true, adv: 18 },
+        { label: "Itbis Retenido", amount: `-RD$${money(itbisRetenido)}`, adv: 18 },
+        { label: `ISR Retenido (${pct})`, amount: `-RD$${money(retentionAmount)}`, adv: 20 },
       );
-
-      yPosition -= 20;
-    } else if (is30Percent) {
-      // 30%: ISR on ITBIS
-      retentionAmount = totalItbis * retentionRate;
-
-      page.drawText(`ISR Retenido (${(retentionRate * 100).toFixed(0)}%)`, {
-        x: retLabelX,
-        y: yPosition,
-        size: 10,
-        font,
-        color: rgb(0, 0, 0),
-      });
-
-      page.drawText(
-        `-RD$${retentionAmount.toLocaleString("en-US", {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
-        })}`,
-        {
-          x: retAmountX,
-          y: yPosition,
-          size: 10,
-          font,
-          color: rgb(0, 0, 0),
-        },
-      );
-
-      yPosition -= 20;
     } else {
-      // 2%: ISR on subtotal only
-      retentionAmount = subtotal * retentionRate;
-
-      page.drawText(`ISR Retenido (${(retentionRate * 100).toFixed(0)}%)`, {
-        x: retLabelX,
-        y: yPosition,
-        size: 10,
-        font,
-        color: rgb(0, 0, 0),
+      // Desde 30% el ISR se calcula sobre el ITBIS; por debajo de 10%, sobre el subtotal.
+      retentionAmount =
+        (retentionRate >= 0.3 ? totalItbis : subtotal) * retentionRate;
+      filas.push({
+        label: `ISR Retenido (${pct})`,
+        amount: `-RD$${money(retentionAmount)}`,
+        adv: 20,
       });
-
-      page.drawText(
-        `-RD$${retentionAmount.toLocaleString("en-US", {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
-        })}`,
-        {
-          x: retAmountX,
-          y: yPosition,
-          size: 10,
-          font,
-          color: rgb(0, 0, 0),
-        },
-      );
-
-      yPosition -= 20;
+    }
+  }
+  let finalTotal = subtotal + totalItbis;
+  if (applyRetention && retentionRate > 0) {
+    if (is10Percent) finalTotal -= itbisRetenido + retentionAmount;
+    else if (is2PercentRetention) finalTotal = subtotal - retentionAmount;
+    else finalTotal -= retentionAmount;
+  }
+  filas.push(
+    { dashed: true, adv: 20 },
+    { label: is10Percent ? "TOTAL PAGO" : "TOTAL", amount: `RD$${money(finalTotal)}`, bold: true, size: 11, adv: 15 },
+  );
+  if (invoice.paid > 0) {
+    filas.push({ label: "PAGADO", amount: `RD$${money(invoice.paid)}`, adv: 15 });
+    if (invoice.dueToPay > 0) {
+      filas.push({ label: "PENDIENTE", amount: `RD$${money(invoice.dueToPay)}`, bold: true, adv: 15 });
     }
   }
 
+  const bloque = 10 + 20 + filas.reduce((a, f) => a + f.adv, 0);
+  if (flujo.y - bloque < 50) nuevaPagina(flujo);
+  yPosition = flujo.y - 10;
   drawDashedLine(yPosition);
   yPosition -= 20;
 
-  // TOTAL
-  let finalTotal: number;
-  if (applyRetention && retentionRate > 0) {
-    const is10Percent = retentionRate >= 0.1 && retentionRate < 0.3;
-    const is2Percent = retentionRate > 0 && retentionRate < 0.1;
-    if (is10Percent) {
-      finalTotal = subtotal + totalItbis - itbisRetenido - retentionAmount;
-    } else if (is2Percent) {
-      finalTotal = subtotal - retentionAmount;
+  const labelX = width - margin - 200;
+  const labelW = 96;
+  const amountX = labelX + labelW + 4;
+  const amountW = right - amountX;
+  for (const f of filas) {
+    if (f.dashed) {
+      drawDashedLine(yPosition);
     } else {
-      // 30%
-      finalTotal = subtotal + totalItbis - retentionAmount;
-    }
-  } else {
-    finalTotal = subtotal + totalItbis;
-  }
-  const is10ForLabel =
-    applyRetention && retentionRate >= 0.1 && retentionRate < 0.3;
-  page.drawText(is10ForLabel ? "TOTAL PAGO" : "TOTAL", {
-    x: retLabelX,
-    y: yPosition,
-    size: 11,
-    font: fontBold,
-    color: rgb(0, 0, 0),
-  });
-
-  page.drawText(
-    `RD$${finalTotal.toLocaleString("en-US", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })}`,
-    {
-      x: retAmountX,
-      y: yPosition,
-      size: 11,
-      font: fontBold,
-      color: rgb(0, 0, 0),
-    },
-  );
-
-  yPosition -= 15;
-
-  if (invoice.paid > 0) {
-    page.drawText("PAGADO", {
-      x: retLabelX,
-      y: yPosition,
-      size: 10,
-      font,
-      color: rgb(0, 0, 0),
-    });
-
-    page.drawText(
-      `RD$${invoice.paid.toLocaleString("en-US", {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      })}`,
-      {
-        x: retAmountX,
+      const fnt = f.bold ? fontBold : font;
+      dibujarAjustado(page, f.label, {
+        x: labelX,
         y: yPosition,
-        size: 10,
-        font,
-        color: rgb(0, 0, 0),
-      },
-    );
-
-    yPosition -= 15;
-
-    if (invoice.dueToPay > 0) {
-      page.drawText("PENDIENTE", {
-        x: retLabelX,
-        y: yPosition,
-        size: 10,
-        font: fontBold,
-        color: rgb(0, 0, 0),
+        width: labelW,
+        font: fnt,
+        size: f.size ?? 10,
       });
-
-      page.drawText(
-        `RD$${invoice.dueToPay.toLocaleString("en-US", {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
-        })}`,
-        {
-          x: retAmountX,
-          y: yPosition,
-          size: 10,
-          font: fontBold,
-          color: rgb(0, 0, 0),
-        },
-      );
-
-      yPosition -= 15;
+      dibujarAjustado(page, f.amount, {
+        x: amountX,
+        y: yPosition,
+        width: amountW,
+        font: fnt,
+        size: f.size ?? 10,
+        align: "right",
+        minSize: 6,
+      });
     }
+    yPosition -= f.adv;
   }
+  flujo.page = page;
+  flujo.y = yPosition;
 
-  // Payment history detail
   if (payments.length > 0) {
-    yPosition -= 5;
-    drawDashedLine(yPosition);
-    yPosition -= 15;
-
-    page.drawText("DETALLE DE PAGOS", {
+    flujo.y -= 5;
+    if (flujo.y - 40 < 50) nuevaPagina(flujo);
+    drawDashedLine(flujo.y);
+    flujo.y -= 15;
+    dibujarAjustado(page, "DETALLE DE PAGOS", {
       x: margin,
-      y: yPosition,
-      size: 9,
+      y: flujo.y,
+      width: contentW,
       font: fontBold,
-      color: rgb(0, 0, 0),
+      size: 9,
     });
-
-    yPosition -= 12;
+    flujo.y -= 12;
 
     const payMethodLabel = (method: string) => {
       if (method === "CASH") return "Efectivo";
       if (method === "TRANSFER") return "Transferencia";
       if (method === "CARD") return "Tarjeta";
-      return method;
+      return method ?? "";
     };
 
     payments.forEach((payment) => {
-      if (yPosition < 80) {
-        pdfDoc.addPage([612, 792]);
-        yPosition = height - margin;
-      }
-
       const payDate = new Date(payment.date).toLocaleDateString("es-DO", {
         day: "2-digit",
         month: "2-digit",
@@ -668,71 +358,32 @@ export async function construirInvoicePDF(data: InvoicePDFData) {
       });
       const method = payMethodLabel(payment.paymentMethod as string);
       const ref = payment.reference ? ` · ${payment.reference}` : "";
-      const payLabel = `${payDate}  ${method}${ref}`;
-
-      page.drawText(payLabel, {
-        x: margin,
-        y: yPosition,
-        size: 8,
-        font,
-        color: rgb(0.3, 0.3, 0.3),
-      });
-
-      page.drawText(
-        `RD$${payment.amount.toLocaleString("en-US", {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
-        })}`,
-        {
-          x: retAmountX,
-          y: yPosition,
-          size: 8,
-          font,
-          color: rgb(0.1, 0.5, 0.1),
-        },
+      dibujarFila(
+        flujo,
+        [
+          celdaEnvuelta(`${payDate}  ${method}${ref}`, {
+            font,
+            size: 8,
+            x: margin,
+            width: amountX - 8 - margin,
+            color: rgb(0.3, 0.3, 0.3),
+          }),
+          celdaAjustada(`RD$${money(payment.amount)}`, {
+            font,
+            size: 8,
+            x: amountX,
+            width: amountW,
+            align: "right",
+            color: rgb(0.1, 0.5, 0.1),
+          }),
+        ],
+        { lineHeight: 10, minY: 50, paginaY: height - margin, nuevaPagina },
       );
-
-      yPosition -= 12;
+      flujo.y -= 2;
     });
   }
 
-  drawDashedLine(yPosition);
-
-  // Footer section
-  yPosition -= 60;
-
-  // page.drawText(`REALIZADO POR: ${userName || ""}`, {
-  //   x: margin,
-  //   y: yPosition,
-  //   size: 10,
-  //   font,
-  //   color: rgb(0, 0, 0),
-  // });
-
-  // // Repeated total at bottom right
-  // yPosition -= 80;
-  // page.drawText(
-  //   `$${total.toLocaleString("en-US", {
-  //     minimumFractionDigits: 2,
-  //     maximumFractionDigits: 2,
-  //   })}`,
-  //   {
-  //     x: width - margin - 100,
-  //     y: yPosition,
-  //     size: 10,
-  //     font,
-  //     color: rgb(0, 0, 0),
-  //   },
-  // );
-
-  // // Dollar sign at bottom center
-  // page.drawText("$", {
-  //   x: width / 2 - 5,
-  //   y: 40,
-  //   size: 12,
-  //   font: fontBold,
-  //   color: rgb(0, 0, 0),
-  // });
+  drawDashedLine(flujo.y);
 
   const pdfBytes = await pdfDoc.save();
   return {

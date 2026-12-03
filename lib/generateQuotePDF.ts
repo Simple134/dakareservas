@@ -95,7 +95,6 @@ export async function construirQuotePDF(data: QuotePDFData) {
   });
 
   const rightW = width / 2 - margin;
-  const rightX = right - rightW;
   let rightYPosition = leftStartY;
 
   let documentLabel: string;
@@ -105,7 +104,12 @@ export async function construirQuotePDF(data: QuotePDFData) {
     documentLabel = isSell ? "COTIZACION DE VENTA" : "COTIZACION DE COMPRA";
   }
 
-  const rightLines = (text: string, f: typeof font, size: number, lh: number) => {
+  const rightLines = (
+    text: string,
+    f: typeof font,
+    size: number,
+    lh: number,
+  ) => {
     const lines = wrapText(text, f, size, rightW);
     const last = dibujarLineas(page, lines, {
       x: right,
@@ -174,7 +178,12 @@ export async function construirQuotePDF(data: QuotePDFData) {
   const clientW = right - clientX;
   yPosition = dibujarLineas(
     page,
-    wrapText(`[${quote.beneficiaryId ?? ""}]  ${clientName}`, font, 10, clientW),
+    wrapText(
+      `[${quote.beneficiaryId ?? ""}]  ${clientName}`,
+      font,
+      10,
+      clientW,
+    ),
     { x: clientX, y: yPosition, font, size: 10, lineHeight: 12 },
   );
 
@@ -299,7 +308,11 @@ export async function construirQuotePDF(data: QuotePDFData) {
         x: cols.cant.x,
         width: cols.cant.w,
       }),
-      celdaAjustada(element.unit, { ...base, x: cols.und.x, width: cols.und.w }),
+      celdaAjustada(element.unit, {
+        ...base,
+        x: cols.und.x,
+        width: cols.und.w,
+      }),
       celdaAjustada(money(element.price), {
         ...money8,
         x: cols.precio.x,
@@ -434,7 +447,12 @@ export async function construirQuotePDF(data: QuotePDFData) {
     yPosition -= 18;
   };
   for (const r of totalRows) drawTotal(r.label, r.amount, !!r.bold, 10);
-  drawTotal(is10Percent ? "TOTAL PAGO RD$" : "TOTAL RD$", money(finalTotal), true, 11);
+  drawTotal(
+    is10Percent ? "TOTAL PAGO RD$" : "TOTAL RD$",
+    money(finalTotal),
+    true,
+    11,
+  );
 
   // La línea de cierre va justo bajo la fila TOTAL.
   yPosition += 18;

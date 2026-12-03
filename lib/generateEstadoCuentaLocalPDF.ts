@@ -1,5 +1,14 @@
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
-import { descargarPdf } from "@/lib/pdfText";
+import {
+  celdaAjustada,
+  celdaEnvuelta,
+  descargarPdf,
+  dibujarAjustado,
+  dibujarFila,
+  dibujarLineas,
+  wrapText,
+  type Flujo,
+} from "@/lib/pdfText";
 import {
   fechaCorta,
   importe,
@@ -10,18 +19,19 @@ import {
 const PAGE_W = 792;
 const PAGE_H = 612;
 const MARGIN = 36;
+const RIGHT = PAGE_W - MARGIN;
+const CONTENT_W = PAGE_W - MARGIN * 2;
 
-const X_DOC = MARGIN;
-const X_METODO = 116;
-const X_TASA = 272;
-const X_DESC = 312;
-const X_FECHA = 512;
-const R_TOTAL = 628;
-const R_APLICADO = 692;
-const R_PENDIENTE = PAGE_W - MARGIN;
-
-const W_METODO = X_TASA - X_METODO - 8;
-const W_DESC = X_FECHA - X_DESC - 8;
+// Cada columna tiene ancho propio con 4 pt de hueco; los importes van a la
+// derecha y caben 12 dígitos con su moneda.
+const COL_DOC = { x: MARGIN, w: 72 };
+const COL_METODO = { x: 112, w: 112 };
+const COL_TASA = { x: 228, w: 36 };
+const COL_DESC = { x: 268, w: 176 };
+const COL_FECHA = { x: 448, w: 56 };
+const COL_TOTAL = { x: 508, w: 80 };
+const COL_APLICADO = { x: 592, w: 80 };
+const COL_PENDIENTE = { x: RIGHT - 80, w: 80 };
 
 const BLACK = rgb(0, 0, 0);
 const GRAY = rgb(0.4, 0.4, 0.4);
@@ -34,22 +44,7 @@ const TELEFONOS = "Telefono: 829-885-2555 / 829-573-6200.";
 
 type Page = ReturnType<PDFDocument["addPage"]>;
 type Font = Awaited<ReturnType<PDFDocument["embedFont"]>>;
-
-function partir(texto: string, ancho: number, size: number, font: Font) {
-  const lineas: string[] = [];
-  let actual = "";
-  for (const palabra of texto.split(/\s+/).filter(Boolean)) {
-    const candidata = actual ? `${actual} ${palabra}` : palabra;
-    if (font.widthOfTextAtSize(candidata, size) <= ancho || !actual) {
-      actual = candidata;
-    } else {
-      lineas.push(actual);
-      actual = palabra;
-    }
-  }
-  if (actual) lineas.push(actual);
-  return lineas.length ? lineas : [""];
-}
+type Columna = { x: number; w: number };
 
 export interface OpcionesEstadoPDF {
   /** Nombre del proyecto, bajo los teléfonos. */
@@ -79,69 +74,58 @@ export async function construirEstadoCuentaLocalPDF(
   const S = 7.5;
   const LINE = 10;
   const PIE = MARGIN + 70;
-
-  const derecha = (
-    page: Page,
-    texto: string,
-    x: number,
-    y: number,
-    f: Font = font,
-    size = S,
-  ) =>
-    page.drawText(texto, {
-      x: x - f.widthOfTextAtSize(texto, size),
-      y,
-      size,
-      font: f,
-      color: BLACK,
-    });
+  const BLOQUE_TITULO = 200;
+  const cx = RIGHT - BLOQUE_TITULO / 2;
 
   const centrado = (
     page: Page,
     texto: string,
-    cx: number,
     y: number,
     f: Font,
-  ) =>
-    page.drawText(texto, {
-      x: cx - f.widthOfTextAtSize(texto, 8) / 2,
+    size = 8,
+  ) => {
+    const w = Math.min(f.widthOfTextAtSize(texto, size), BLOQUE_TITULO);
+    dibujarAjustado(page, texto, {
+      x: cx - w / 2,
       y,
-      size: 8,
+      width: w,
       font: f,
-      color: BLACK,
+      size,
+      minSize: 6,
     });
+  };
 
   const regla = (page: Page, y: number, grosor = 0.5, color = RULE) =>
     page.drawLine({
       start: { x: MARGIN, y },
-      end: { x: PAGE_W - MARGIN, y },
+      end: { x: RIGHT, y },
       thickness: grosor,
       color,
     });
 
   const cabeceraTabla = (page: Page, y: number) => {
-    const t = (texto: string, x: number) =>
-      page.drawText(texto, { x, y, size: S, font: bold, color: BLACK });
-    t("Documento", X_DOC);
-    t("Método de pago", X_METODO);
-    t("Tasa", X_TASA);
-    t("Descripción", X_DESC);
-    t("Fecha", X_FECHA);
-    derecha(page, "Monto total", R_TOTAL, y, bold);
-    derecha(page, "Monto aplicado", R_APLICADO, y, bold);
-    derecha(page, "Blce pendiente", R_PENDIENTE, y, bold);
+    const t = (texto: string, c: Columna, align?: "left" | "right") =>
+      dibujarAjustado(page, texto, {
+        x: c.x,
+        y,
+        width: c.w,
+        font: bold,
+        size: S,
+        align,
+      });
+    t("Documento", COL_DOC);
+    t("Método de pago", COL_METODO);
+    t("Tasa", COL_TASA);
+    t("Descripción", COL_DESC);
+    t("Fecha", COL_FECHA);
+    t("Monto total", COL_TOTAL, "right");
+    t("Monto aplicado", COL_APLICADO, "right");
+    t("Blce pendiente", COL_PENDIENTE, "right");
     regla(page, y - 5, 0.8, BLACK);
     return y - 18;
   };
 
-  const paginas: Page[] = [];
-  const nuevaPagina = () => {
-    const page = pdf.addPage([PAGE_W, PAGE_H]);
-    paginas.push(page);
-    return page;
-  };
-
-  let page = nuevaPagina();
+  let page = pdf.addPage([PAGE_W, PAGE_H]);
   let y = PAGE_H - MARGIN;
 
   if (logo) {
@@ -154,10 +138,9 @@ export async function construirEstadoCuentaLocalPDF(
       height: alto,
     });
   }
-  const cx = PAGE_W - MARGIN - 75;
-  centrado(page, "ESTADO DE CUENTA DETALLADO", cx, y - 10, bold);
-  if (ultimoRecibo) centrado(page, `No. ${ultimoRecibo}`, cx, y - 22, font);
-  centrado(page, emitido, cx, y - 34, font);
+  centrado(page, "ESTADO DE CUENTA DETALLADO", y - 10, bold);
+  if (ultimoRecibo) centrado(page, `No. ${ultimoRecibo}`, y - 22, font);
+  centrado(page, emitido, y - 34, font);
 
   y -= 64;
   page.drawText("DAKA DOMINICANA SRL", {
@@ -170,14 +153,18 @@ export async function construirEstadoCuentaLocalPDF(
   y -= 22;
   page.drawText(TELEFONOS, { x: MARGIN, y, size: 8, font, color: BLACK });
   if (opciones.proyecto) {
-    y -= 18;
-    page.drawText(opciones.proyecto.toUpperCase(), {
-      x: MARGIN,
-      y,
-      size: 7.5,
-      font: bold,
-      color: NAVY,
-    });
+    y = dibujarLineas(
+      page,
+      wrapText(opciones.proyecto.toUpperCase(), bold, 7.5, CONTENT_W),
+      {
+        x: MARGIN,
+        y: y - 18,
+        font: bold,
+        size: 7.5,
+        lineHeight: 10,
+        color: NAVY,
+      },
+    );
   }
 
   y -= 24;
@@ -192,99 +179,144 @@ export async function construirEstadoCuentaLocalPDF(
       ficha.push(["Cédula / RNC:", estado.cliente.identificacion]);
     }
   }
+  const valorX = MARGIN + 110;
   for (const [etiqueta, valor] of ficha) {
-    page.drawText(etiqueta, {
+    dibujarAjustado(page, etiqueta, {
       x: MARGIN,
       y,
-      size: 8,
+      width: 106,
       font: bold,
-      color: BLACK,
-    });
-    page.drawText(valor, {
-      x: MARGIN + 110,
-      y,
       size: 8,
-      font: etiqueta.startsWith("Monto") ? bold : font,
-      color: BLACK,
     });
+    y = dibujarLineas(
+      page,
+      wrapText(
+        valor,
+        etiqueta.startsWith("Monto") ? bold : font,
+        8,
+        RIGHT - valorX,
+      ),
+      {
+        x: valorX,
+        y,
+        font: etiqueta.startsWith("Monto") ? bold : font,
+        size: 8,
+        lineHeight: 10,
+      },
+    );
     y -= 12;
   }
 
   y -= 14;
   y = cabeceraTabla(page, y);
 
+  const flujo: Flujo = { page, y };
+  const nuevaPagina = (f: Flujo) => {
+    page = pdf.addPage([PAGE_W, PAGE_H]);
+    f.page = page;
+    const top = PAGE_H - MARGIN;
+    dibujarLineas(
+      page,
+      wrapText(
+        `ESTADO DE CUENTA ${estado.codigo}, continuación`,
+        bold,
+        8,
+        CONTENT_W - 80,
+      ).slice(0, 1),
+      { x: MARGIN, y: top, font: bold, size: 8, lineHeight: 10, color: GRAY },
+    );
+    f.y = cabeceraTabla(page, top - 20);
+  };
+  const paginaY = PAGE_H - MARGIN - 38;
+
   for (const fila of estado.filas) {
-    const metodo = partir(fila.metodo || "-", W_METODO, S, font);
     // Un pago en la otra moneda deja constancia de lo recibido y su tasa.
     const original =
       fila.moneda !== estado.moneda
         ? ` (recibido ${importe(fila.monto, fila.moneda)}${fila.tasa ? ` a tasa ${fila.tasa.toFixed(2)}` : ""})`
         : "";
-    const desc = partir(
-      `${fila.descripcion || "-"}${original}`,
-      W_DESC,
-      S,
-      font,
-    );
-    const alto = Math.max(metodo.length, desc.length) * LINE + 5;
-
-    if (y - alto < PIE) {
-      page = nuevaPagina();
-      y = PAGE_H - MARGIN;
-      page.drawText(`ESTADO DE CUENTA ${estado.codigo}, continuación`, {
-        x: MARGIN,
-        y,
-        size: 8,
-        font: bold,
-        color: GRAY,
+    const base = { font, size: S, color: BLACK };
+    const dinero = (n: number, c: Columna) =>
+      celdaAjustada(importe(n, estado.moneda), {
+        ...base,
+        x: c.x,
+        width: c.w,
+        align: "right",
+        minSize: 5,
       });
-      y = cabeceraTabla(page, y - 20);
-    }
-
-    const t = (texto: string, x: number, dy = 0) =>
-      page.drawText(texto, { x, y: y - dy, size: S, font, color: BLACK });
-    t(fila.documento || "-", X_DOC);
-    metodo.forEach((l, i) => t(l, X_METODO, i * LINE));
-    t(fila.tasa ? fila.tasa.toFixed(2) : "-", X_TASA);
-    desc.forEach((l, i) => t(l, X_DESC, i * LINE));
-    t(fechaCorta(fila.fecha), X_FECHA);
-    derecha(page, importe(fila.montoTotal, estado.moneda), R_TOTAL, y);
-    derecha(page, importe(fila.montoAplicado, estado.moneda), R_APLICADO, y);
-    derecha(page, importe(fila.balance, estado.moneda), R_PENDIENTE, y);
-
-    y -= alto;
+    dibujarFila(
+      flujo,
+      [
+        celdaAjustada(fila.documento || "-", {
+          ...base,
+          x: COL_DOC.x,
+          width: COL_DOC.w,
+        }),
+        celdaEnvuelta(fila.metodo || "-", {
+          ...base,
+          x: COL_METODO.x,
+          width: COL_METODO.w,
+        }),
+        celdaAjustada(fila.tasa ? fila.tasa.toFixed(2) : "-", {
+          ...base,
+          x: COL_TASA.x,
+          width: COL_TASA.w,
+        }),
+        celdaEnvuelta(`${fila.descripcion || "-"}${original}`, {
+          ...base,
+          x: COL_DESC.x,
+          width: COL_DESC.w,
+        }),
+        celdaAjustada(fechaCorta(fila.fecha ?? ""), {
+          ...base,
+          x: COL_FECHA.x,
+          width: COL_FECHA.w,
+        }),
+        dinero(fila.montoTotal, COL_TOTAL),
+        dinero(fila.montoAplicado, COL_APLICADO),
+        dinero(fila.balance, COL_PENDIENTE),
+      ],
+      { lineHeight: LINE, minY: PIE, paginaY, nuevaPagina },
+    );
+    flujo.y -= 5;
   }
 
   if (estado.filas.length === 0) {
-    page.drawText("Sin pagos registrados.", {
-      x: X_DOC,
-      y,
+    flujo.page.drawText("Sin pagos registrados.", {
+      x: COL_DOC.x,
+      y: flujo.y,
       size: S,
       font,
       color: GRAY,
     });
-    y -= LINE + 5;
+    flujo.y -= LINE + 5;
   }
 
+  // Totales y firma van juntos en la última página: si no caben, página nueva.
+  if (flujo.y - 12 < MARGIN + 60) nuevaPagina(flujo);
+  page = flujo.page;
+  y = flujo.y;
   regla(page, y + 4, 0.8, BLACK);
   y -= 12;
-  page.drawText("Total recibido", { x: X_DOC, y, size: 8, font: bold });
-  derecha(
-    page,
-    importe(estado.totalRecibido, estado.moneda),
-    R_APLICADO,
+  page.drawText("Total recibido", { x: COL_DOC.x, y, size: 8, font: bold });
+  dibujarAjustado(page, importe(estado.totalRecibido, estado.moneda), {
+    x: COL_APLICADO.x,
     y,
-    bold,
-    8,
-  );
-  derecha(
-    page,
-    importe(estado.pendiente, estado.moneda),
-    R_PENDIENTE,
+    width: COL_APLICADO.w,
+    font: bold,
+    size: 8,
+    align: "right",
+    minSize: 5,
+  });
+  dibujarAjustado(page, importe(estado.pendiente, estado.moneda), {
+    x: COL_PENDIENTE.x,
     y,
-    bold,
-    8,
-  );
+    width: COL_PENDIENTE.w,
+    font: bold,
+    size: 8,
+    align: "right",
+    minSize: 5,
+  });
 
   const firmaX = MARGIN + 110;
   page.drawLine({
@@ -293,18 +325,34 @@ export async function construirEstadoCuentaLocalPDF(
     thickness: 0.5,
     color: BLACK,
   });
-  centrado(page, FIRMA_CARGO, firmaX, MARGIN + 16, font);
-  centrado(page, FIRMA_NOMBRE, firmaX, MARGIN + 5, bold);
+  const centradoEn = (texto: string, yy: number, f: Font) =>
+    page.drawText(texto, {
+      x: firmaX - f.widthOfTextAtSize(texto, 8) / 2,
+      y: yy,
+      size: 8,
+      font: f,
+      color: BLACK,
+    });
+  centradoEn(FIRMA_CARGO, MARGIN + 16, font);
+  centradoEn(FIRMA_NOMBRE, MARGIN + 5, bold);
 
-  paginas.forEach((p, i) =>
-    centrado(
-      p,
-      `${i + 1} Pag ${paginas.length}`,
-      cx,
-      PAGE_H - MARGIN - 50,
-      font,
-    ),
-  );
+  // «N Pag M» se estampa al final. En la primera página va bajo la fecha; en
+  // las demás, arriba a la derecha, fuera de la tabla.
+  const paginas = pdf.getPages();
+  paginas.forEach((p, i) => {
+    const etiqueta = `${i + 1} Pag ${paginas.length}`;
+    if (i === 0) {
+      centrado(p, etiqueta, PAGE_H - MARGIN - 50, font);
+    } else {
+      p.drawText(etiqueta, {
+        x: RIGHT - font.widthOfTextAtSize(etiqueta, 8),
+        y: PAGE_H - MARGIN,
+        size: 8,
+        font,
+        color: BLACK,
+      });
+    }
+  });
 
   return pdf.save();
 }
