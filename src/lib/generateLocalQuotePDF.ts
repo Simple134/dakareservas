@@ -1,4 +1,5 @@
 import { Beneficiary } from "@/src/types/erp";
+import { descargarPdf } from "@/lib/pdfText";
 
 interface LocalData {
   id: number;
@@ -34,7 +35,7 @@ interface GenerateLocalQuotePDFParams {
   quotationDate?: string; // Optional, can default to now if not provided, but usually passed
 }
 
-export const generateLocalQuotePDF = async ({
+export const construirLocalQuotePDF = async ({
   localData,
   beneficiary,
   projectName,
@@ -162,8 +163,15 @@ export const generateLocalQuotePDF = async ({
   doc.text("TOTAL:", 150, yPos + 5);
   doc.text(formatCurrency(localData.total_value), 170, yPos + 5);
 
-  // Save PDF
-  doc.save(
-    `Cotizacion_Local_${localData.id}_${beneficiary?.name || "Cliente"}.pdf`,
-  );
+  return {
+    bytes: new Uint8Array(doc.output("arraybuffer")),
+    filename: `Cotizacion_Local_${localData.id}_${beneficiary?.name || "Cliente"}.pdf`,
+  };
+};
+
+export const generateLocalQuotePDF = async (
+  params: GenerateLocalQuotePDFParams,
+) => {
+  const { bytes, filename } = await construirLocalQuotePDF(params);
+  descargarPdf(bytes, filename);
 };

@@ -15,6 +15,7 @@ import {
   type Moneda,
 } from "@/src/lib/locales/moneda";
 import { supabase } from "@/src/lib/supabase/client";
+import { etiquetaTasa, useTasaDelDia } from "@/src/hooks/useTasaDelDia";
 import {
   METODOS_PAGO,
   TIPOS_PAGO,
@@ -186,6 +187,17 @@ export function LocalPaymentsModal({
     pagos,
     clientes,
   ]);
+
+  const { tasa: tasaDia } = useTasaDelDia(formAbierto);
+  // Pago nuevo: la tasa del día reemplaza la fija mientras nadie haya tocado el campo.
+  useEffect(() => {
+    if (!tasaDia || !formAbierto || editando) return;
+    setForm((f) =>
+      f.tasa === String(TASA_USD_DOP)
+        ? { ...f, tasa: tasaDia.venta.toFixed(2) }
+        : f,
+    );
+  }, [tasaDia, formAbierto, editando]);
 
   const esReserva = editando?.origen === "reserva";
   const otraMonedaPago = form.currency !== estado.moneda;
@@ -696,6 +708,28 @@ export function LocalPaymentsModal({
                       )}
                     </Campo>
                   )}
+                  {form.currency === "USD" && !esReserva && tasaDia && (
+                    <p className="tabular text-[0.75rem] text-ink-2 sm:col-span-2 lg:col-span-4">
+                      Tasa del día: {etiquetaTasa(tasaDia)}
+                      {montoForm > 0 &&
+                        ` · ≈ ${importe(montoForm * tasaDia.venta, "DOP")}`}
+                      {otraMonedaPago &&
+                        Number(form.tasa) !== tasaDia.venta && (
+                          <>
+                            {" "}
+                            <button
+                              type="button"
+                              className="text-gold underline underline-offset-2 hover:text-gold-strong"
+                              onClick={() =>
+                                cambiar("tasa", tasaDia.venta.toFixed(2))
+                              }
+                            >
+                              Usar tasa del día
+                            </button>
+                          </>
+                        )}
+                    </p>
+                  )}
                   {!esReserva && (
                     <>
                       <Campo label="Concepto">
@@ -1017,7 +1051,7 @@ export function LocalPaymentsModal({
                         {importe(f.balance, estado.moneda)}
                       </td>
                       <td className="whitespace-nowrap px-1 py-1 text-right">
-                        {(f.pagoId || f.appDataId) && (
+                        {(f.pagoId || (f.appDataId ?? 0) > 0) && (
                           <>
                             <Button
                               variant="ghost"

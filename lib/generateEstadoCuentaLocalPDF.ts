@@ -1,5 +1,5 @@
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
-import "@/lib/pdfText";
+import { descargarPdf } from "@/lib/pdfText";
 import {
   fechaCorta,
   importe,
@@ -320,14 +320,5 @@ export async function descargarEstadoCuentaLocalPDF(
   const res = await fetch("/pdf/logo-daka.png");
   const logo = res.ok ? await res.arrayBuffer() : undefined;
   const bytes = await construirEstadoCuentaLocalPDF(estado, { proyecto, logo });
-  const url = URL.createObjectURL(
-    new Blob([new Uint8Array(bytes)], { type: "application/pdf" }),
-  );
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = nombreArchivoEstado(estado);
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  descargarPdf(bytes, nombreArchivoEstado(estado));
 }

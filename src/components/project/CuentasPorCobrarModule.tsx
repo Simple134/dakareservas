@@ -36,6 +36,7 @@ export function CuentasPorCobrarModule({
         isrRetenido: 0,
         montoTotal: c.valor,
         montoAplicado: c.cobrado,
+        aplicadoDOP: c.recibidoDOP,
         balancePendiente: c.pendiente,
         moneda: c.moneda,
         localId: c.localId,

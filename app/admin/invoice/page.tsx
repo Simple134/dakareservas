@@ -90,6 +90,7 @@ interface InvoiceDisplay {
   amount: number;
   paid: number;
   dueToPay: number;
+  currency?: string;
   status: string;
   type: string;
   documentType: string;
@@ -291,6 +292,7 @@ function mapErpToInvoice(
     amount: displayAmount,
     paid: erpInvoice.paid || 0,
     dueToPay: erpInvoice.dueToPay || 0,
+    currency: erpInvoice.currency,
     status: status,
     type: erpInvoice.isSell === 1 ? "sale" : "purchase",
     documentType:
@@ -1679,6 +1681,7 @@ export default function InvoicesPage() {
             dueToPay: payModalState.invoice.dueToPay,
             type: payModalState.invoice.type as "sale" | "purchase",
             reference: payModalState.invoice.reference,
+            currency: payModalState.invoice.currency,
           }}
           onPaymentSuccess={() => {
             setRefreshKey((prev) => prev + 1);

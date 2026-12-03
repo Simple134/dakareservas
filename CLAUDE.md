@@ -75,6 +75,25 @@ next B01 number in `createPendingRecord` (`src/lib/data/records.ts`), reserved w
 compare-and-swap update in `getNextInvoiceNumeral`. The `next_fiscal_numeral` Postgres
 function is not called by the app.
 
+Accounting module (migration `20261202_contabilidad.sql`, applied 2026-12-02): chart of
+accounts in `ledger_accounts` (`public.accounts` is the Gestiono payment-accounts table, unrelated), bank accounts, journal (`create/post/void_journal_entry` are SECURITY DEFINER
+functions; entries must balance), bank reconciliation and financial statements.
+Data layer in `src/lib/data/accounting.ts`, routes under `app/api/erp/accounting/`
+(wrapped by `src/lib/accounting/http.ts`), client helpers in `src/lib/accounting/client.ts`.
+Without the migration the routes answer 503 `NOT_INSTALLED` (`ModuloNoInstaladoError`);
+`taxes/summary` works regardless, it reads existing invoices.
+Automatic entries (migration `20261203_asientos_automaticos.sql`): `sync_journal_entries()` rebuilds
+the entries for sale/purchase invoices, invoice payments and locale payments (view
+`journal_source_entries`), idempotent via `journal_entries.source_hash`; changed or
+cancelled sources void the old entry and create a new one. `syncJournalBestEffort()` runs after
+invoice/payment/appData writes (never fails the request); the Diario tab has a manual button.
+
+Day exchange rate: `src/lib/data/tasaDelDia.ts` reads the Banco Central reference xlsx
+(sell rate, 6 h cache, falls back to `TASA_USD_DOP` = 62.8), served by
+`/api/erp/accounting/exchangeRate` and read client-side with `useTasaDelDia`. Used by the
+RD$/US$ toggle in Contabilidad and as the default rate for new locale payments. Banco
+Popular blocks server requests (Incapsula), so it can't be the source.
+
 Verification scripts in `scripts/etl/`: `reconcile.mjs` (totals and states against the
 migrated source), `smoke.mjs` (functional writes, creates and cleans up after itself).
 

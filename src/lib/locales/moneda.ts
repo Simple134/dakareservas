@@ -24,6 +24,10 @@ export function convertir(
   return redondear(desde === "DOP" ? monto / t : monto * t);
 }
 
+/** Lleva a pesos el monto de un documento; una moneda desconocida se toma como pesos. */
+export const aPesos = (monto: number, moneda: unknown): number =>
+  esMoneda(moneda) ? convertir(monto || 0, moneda, "DOP") : monto || 0;
+
 /** Lo que un pago manual descuenta del valor del local, en la moneda del local. */
 export function aplicadoEn(
   pago: { amount: number; currency?: unknown; tasa?: number | null },

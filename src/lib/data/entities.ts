@@ -5,6 +5,7 @@
 import { validarMonedasDeLocal } from "@/src/lib/locales/moneda";
 import { supabaseAdmin } from "@/src/lib/supabase/admin";
 import { formatNcf } from "@/src/lib/ncf";
+import { syncJournalBestEffort } from "./accounting";
 import { mapBeneficiary, mapDivision, mapResource, type Row } from "./mappers";
 import type {
   Beneficiary,
@@ -596,6 +597,66 @@ const mapAppData = (r: Row): AppData => ({
   data: r.data ?? {},
 });
 
+// Id sintético y negativo para un pago del embudo: los de app_data son bigint
+// positivos, así que nunca chocan; sale del uuid para ser estable entre lecturas.
+const idSinteticoDePago = (uuid: string): number =>
+  -(parseInt(uuid.replace(/-/g, "").slice(0, 12), 16) || 1);
+
+/**
+ * El embudo público inserta los pagos en la tabla `payments`, no en app_data.
+ * Devuelve los que aún no tienen copia en app_data y cuya reserva es de esta
+ * app. Falla en silencio: si algo sale mal, la lista de app_data queda igual.
+ */
+async function pagosDelEmbudo(
+  appId: string,
+  enAppData: AppData[],
+): Promise<AppData[]> {
+  try {
+    const { data: reservas, error: errReservas } = await supabaseAdmin
+      .from("app_data")
+      .select("data")
+      .eq("app_id", appId)
+      .eq("type", "reservas");
+    if (errReservas) throw errReservas;
+    const reservaIds = (reservas ?? [])
+      .map((r: Row) => r.data?.id)
+      .filter(Boolean);
+    if (reservaIds.length === 0) return [];
+
+    const { data: pagos, error } = await supabaseAdmin
+      .from("payments")
+      .select("*")
+      .in("allocation_id", reservaIds);
+    if (error) throw error;
+
+    const copiados = new Set(enAppData.map((p) => p.data?.id));
+    return (pagos ?? [])
+      .filter((p: Row) => !copiados.has(p.id))
+      .map((p: Row) => ({
+        id: idSinteticoDePago(String(p.id)),
+        appId: Number(appId),
+        type: "payments",
+        organizationId: 0,
+        createdAt: p.created_at,
+        updatedAt: p.created_at,
+        data: { ...p, origen: "embudo" },
+      }));
+  } catch (error) {
+    console.error("No se pudieron leer los pagos del embudo:", error);
+    return [];
+  }
+}
+
+// Los ids negativos son pagos del embudo (solo lectura): un upsert crearía
+// una fila nueva en app_data con ese id.
+function rechazarPagoDelEmbudo(id: number) {
+  if (id < 0)
+    throw Object.assign(
+      new Error("Los pagos del embudo no se pueden editar ni eliminar aquí."),
+      { statusCode: 400, error: "Pago de solo lectura" },
+    );
+}
+
 export async function getAppData(
   appId: number | string,
   query: Record<string, unknown> = {},
@@ -607,10 +668,12 @@ export async function getAppData(
   if (query.type) q = q.eq("type", String(query.type));
   const { data, error } = await q.order("id", { ascending: true });
   if (error) fallar("leer appData", error);
-  return {
-    appData: (data ?? []).map(mapAppData),
-    organizations: {},
-  } as AppDataExplorerResponse;
+  const filas = (data ?? []).map(mapAppData);
+  if (!query.type || query.type === "payments") {
+    const pagos = filas.filter((f) => f.type === "payments");
+    filas.push(...(await pagosDelEmbudo(String(appId), pagos)));
+  }
+  return { appData: filas, organizations: {} } as AppDataExplorerResponse;
 }
 
 export async function updateAppData(params: {
@@ -620,6 +683,7 @@ export async function updateAppData(params: {
   data: Record<string, unknown>;
   strategy?: "merge" | "replace";
 }): Promise<AppData> {
+  rechazarPagoDelEmbudo(params.id);
   // "merge" combina en el primer nivel, como antes; "replace"
   // sustituye el objeto entero. Varias pantallas de locales dependen de la
   // diferencia (LocalPaymentsModal usa merge sobre el array de pagos).
@@ -655,10 +719,15 @@ export async function updateAppData(params: {
     .select("*")
     .single();
   if (error) fallar("actualizar appData", error);
+  // Los cobros de locales (payments y locales.payments[]) alimentan el diario.
+  if (params.type === "locales" || params.type === "payments")
+    await syncJournalBestEffort();
   return mapAppData(data);
 }
 
 export async function deleteAppData(id: number): Promise<void> {
+  rechazarPagoDelEmbudo(id);
   const { error } = await supabaseAdmin.from("app_data").delete().eq("id", id);
   if (error) fallar("eliminar appData", error);
+  await syncJournalBestEffort();
 }

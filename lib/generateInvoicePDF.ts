@@ -1,5 +1,5 @@
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
-import "@/lib/pdfText";
+import { descargarPdf } from "@/lib/pdfText";
 import type {
   InvoiceItem,
   PendingRecordElement,
@@ -21,7 +21,7 @@ interface InvoicePDFData {
   category?: string;
 }
 
-export async function generateInvoicePDF(data: InvoicePDFData) {
+export async function construirInvoicePDF(data: InvoicePDFData) {
   const {
     invoice,
     beneficiary,
@@ -734,19 +734,14 @@ export async function generateInvoicePDF(data: InvoicePDFData) {
   //   color: rgb(0, 0, 0),
   // });
 
-  // Save the PDF
   const pdfBytes = await pdfDoc.save();
+  return {
+    bytes: pdfBytes,
+    filename: `${fullInvoiceNumber}_${clientName.replace(/\s+/g, "_")}.pdf`,
+  };
+}
 
-  // Create a blob and download
-  const blob = new Blob([new Uint8Array(pdfBytes)], {
-    type: "application/pdf",
-  });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `${fullInvoiceNumber}_${clientName.replace(/\s+/g, "_")}.pdf`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+export async function generateInvoicePDF(data: InvoicePDFData) {
+  const { bytes, filename } = await construirInvoicePDF(data);
+  descargarPdf(bytes, filename);
 }

@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { Modal } from "@/src/components/ui/modal";
 import { Button } from "@/src/components/ui/button";
+import { etiquetaTasa, useTasaDelDia } from "@/src/hooks/useTasaDelDia";
 
 interface PayInvoiceModalProps {
   isOpen: boolean;
@@ -25,6 +26,7 @@ interface PayInvoiceModalProps {
     dueToPay: number;
     type: "sale" | "purchase";
     reference?: string;
+    currency?: string;
   };
   onPaymentSuccess: () => void;
 }
@@ -69,6 +71,9 @@ export function PayInvoiceModal({
   });
 
   const selectedMethod = watch("paymentMethod");
+  const moneda = invoice.currency === "USD" ? "USD" : "DOP";
+  const { tasa: tasaDia } = useTasaDelDia(isOpen && moneda === "USD");
+  const montoPago = Number(watch("amount")) || 0;
 
   const onSubmit = async (data: PaymentFormData) => {
     setSubmitError(null);
@@ -154,13 +159,13 @@ export function PayInvoiceModal({
 
   if (!isOpen) return null;
 
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat("es-DO", {
+  // Dos decimales: moneyIn los redondea y en un pago importan los centavos.
+  const formatCurrency = (amount: number, mon: "USD" | "DOP" = moneda) =>
+    new Intl.NumberFormat("es-DO", {
       style: "currency",
-      currency: "DOP",
+      currency: mon,
       minimumFractionDigits: 2,
     }).format(amount);
-  };
 
   const getPaymentMethodIcon = (method: string) => {
     switch (method) {
@@ -323,7 +328,9 @@ export function PayInvoiceModal({
           </label>
           <div className="relative">
             <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-              <span className="text-ink-3">RD$</span>
+              <span className="text-ink-3">
+                {moneda === "USD" ? "US$" : "RD$"}
+              </span>
             </div>
             <input
               type="number"
@@ -344,6 +351,13 @@ export function PayInvoiceModal({
           <p className="mt-1 text-xs text-ink-3">
             Máximo: {formatCurrency(invoice.dueToPay)}
           </p>
+          {moneda === "USD" && tasaDia && (
+            <p className="tabular mt-1 text-xs text-ink-2">
+              Tasa del día: {etiquetaTasa(tasaDia)}
+              {montoPago > 0 &&
+                ` · ≈ ${formatCurrency(montoPago * tasaDia.venta, "DOP")}`}
+            </p>
+          )}
         </div>
 
         {/* Reference */}

@@ -29,6 +29,7 @@ import { KPICard } from "@/src/components/dashboard/KPICard";
 import { money, moneyIn, percent } from "@/src/lib/format";
 import { leerAppDataTipo } from "@/src/lib/locales/fetch";
 import { TASA_USD_DOP, cobradoEnLocales } from "@/src/lib/locales/receivables";
+import { aPesos } from "@/src/lib/locales/moneda";
 import { Division, DivisionWithBalance, InvoiceItem } from "@/src/types/erp";
 import { PersonnelModule } from "@/src/components/project/PersonnelModule";
 import { LocalesSection } from "@/src/components/projects/LocalesSection";
@@ -92,11 +93,19 @@ export function ProjectContent({
   const [salesInvoices, setSalesInvoices] = useState<InvoiceItem[]>([]);
 
   const cobradoFacturas = useMemo(
-    () => salesInvoices.reduce((sum, inv) => sum + (inv.paid || 0), 0),
+    () =>
+      salesInvoices.reduce(
+        (sum, inv) => sum + aPesos(inv.paid || 0, inv.currency),
+        0,
+      ),
     [salesInvoices],
   );
 
-  const [cobradoLocales, setCobradoLocales] = useState({ USD: 0, DOP: 0 });
+  const [cobradoLocales, setCobradoLocales] = useState({
+    USD: 0,
+    DOP: 0,
+    enPesos: 0,
+  });
   const [cobroTick, setCobroTick] = useState(0);
   const uniqueId = (division?.metadata?.unique_id as string) || "";
 
@@ -121,15 +130,17 @@ export function ProjectContent({
 
   useAppDataRealtime(uniqueId || undefined, () => setCobroTick((n) => n + 1));
 
-  // El presupuesto está en pesos, así que los dólares entran convertidos.
-  const totalExecuted =
-    cobradoFacturas + cobradoLocales.DOP + cobradoLocales.USD * TASA_USD_DOP;
+  // El presupuesto está en pesos: lo cobrado en locales ya viene convertido.
+  const totalExecuted = cobradoFacturas + cobradoLocales.enPesos;
   /* Lo pendiente sale de las mismas filas que la pestaña "Por cobrar"
    * (facturas de venta + locales vendidos). Antes era presupuesto menos
    * cobrado, que contaba como pendiente lo que aún no se había facturado. */
   const { cuentas: cuentasLocales } = useCuentasLocales(uniqueId || undefined);
   const pendienteCobro =
-    salesInvoices.reduce((sum, inv) => sum + (inv.dueToPay || 0), 0) +
+    salesInvoices.reduce(
+      (sum, inv) => sum + aPesos(inv.dueToPay || 0, inv.currency),
+      0,
+    ) +
     cuentasLocales.reduce(
       (sum, c) =>
         sum + (c.moneda === "USD" ? c.pendiente * TASA_USD_DOP : c.pendiente),
@@ -393,7 +404,7 @@ export function ProjectContent({
                 avance === null
                   ? "Necesita un presupuesto para calcularse"
                   : cobradoLocales.USD > 0
-                    ? `Cobrado sobre el presupuesto · US$1 = RD$${TASA_USD_DOP}`
+                    ? `Cobrado sobre el presupuesto · USD a la tasa de cada pago (o RD$${TASA_USD_DOP})`
                     : "Cobrado sobre el presupuesto",
             }}
           />

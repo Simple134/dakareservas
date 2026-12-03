@@ -1,0 +1,46 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { fetchTasaDelDia } from "@/src/lib/accounting/client";
+import type { TasaDelDia } from "@/src/types/accounting";
+
+// Una sola consulta por carga de página, compartida entre componentes.
+let consulta: Promise<TasaDelDia | null> | null = null;
+let resuelta: TasaDelDia | null = null;
+
+const cargar = () =>
+  (consulta ??= fetchTasaDelDia()
+    .then((t) => (resuelta = t))
+    .catch(() => null));
+
+/** "RD$61.67 por US$1 · Banco Central, 01 dic" */
+export function etiquetaTasa(t: TasaDelDia): string {
+  const precio = `RD$${t.venta.toFixed(2)} por US$1`;
+  if (t.fuente === "fija") return `${precio} · tasa fija del sistema`;
+  const [a, m, d] = t.fecha.split("-").map(Number);
+  const fecha = new Date(a, m - 1, d).toLocaleDateString("es-DO", {
+    day: "2-digit",
+    month: "short",
+  });
+  return `${precio} · Banco Central, ${fecha.replace(".", "")}`;
+}
+
+export function useTasaDelDia(activo = true) {
+  const [tasa, setTasa] = useState<TasaDelDia | null>(resuelta);
+  const [cargando, setCargando] = useState(activo && !resuelta);
+
+  useEffect(() => {
+    if (!activo || resuelta) return;
+    let vigente = true;
+    cargar().then((t) => {
+      if (!vigente) return;
+      setTasa(t);
+      setCargando(false);
+    });
+    return () => {
+      vigente = false;
+    };
+  }, [activo]);
+
+  return { tasa, cargando };
+}

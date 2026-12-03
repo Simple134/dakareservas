@@ -7,6 +7,7 @@ import {
   Home,
   Package,
   Receipt,
+  Calculator,
   X,
 } from "lucide-react";
 import Image from "next/image";
@@ -27,6 +28,12 @@ const mainMenuItems = [
   { title: "Items", url: "/admin/items", icon: Package, id: "items" },
   { title: "Facturas", url: "/admin/invoice", icon: Receipt, id: "invoice" },
   { title: "Reportes", url: "/admin/reports", icon: BarChart, id: "reports" },
+  {
+    title: "Contabilidad",
+    url: "/admin/contabilidad",
+    icon: Calculator,
+    id: "contabilidad",
+  },
   {
     title: "Configuración",
     url: "/admin/settings",

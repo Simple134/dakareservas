@@ -18,6 +18,7 @@ import {
 } from "@/src/components/ui/table";
 import { useErp } from "@/src/context/ErpContext";
 import { PendingRecord } from "@/src/types/erp";
+import { aPesos } from "@/src/lib/locales/moneda";
 import { money, percent, count as fmtCount } from "@/src/lib/format";
 import { cn } from "@/src/lib/utils";
 
@@ -138,16 +139,17 @@ export default function ReportsPage() {
     for (const r of records) {
       const esVenta = Number(r.isSell) === 1;
       if (esVenta) {
-        facturado += r.amount || 0;
-        cobrado += r.paid || 0;
+        const pagado = aPesos(r.paid, r.currency);
+        facturado += aPesos(r.amount, r.currency);
+        cobrado += pagado;
         const partida = r.elements?.[0]?.comment;
         if (partida) {
-          porPartida[partida] = (porPartida[partida] || 0) + (r.paid || 0);
+          porPartida[partida] = (porPartida[partida] || 0) + pagado;
         } else {
-          sinPartida += r.paid || 0;
+          sinPartida += pagado;
         }
       } else {
-        comprado += r.amount || 0;
+        comprado += aPesos(r.amount, r.currency);
       }
     }
     return { comprado, facturado, cobrado, porPartida, sinPartida };

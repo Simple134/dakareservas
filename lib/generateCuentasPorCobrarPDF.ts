@@ -1,5 +1,5 @@
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
-import "@/lib/pdfText";
+import { descargarPdf } from "@/lib/pdfText";
 
 export interface CuentaRowPDF {
   fecha: string;
@@ -109,7 +109,7 @@ function wrapText(
 }
 
 // ─── Main export ──────────────────────────────────────────────────────────────
-export async function generateCuentasPorCobrarPDF(
+export async function construirCuentasPorCobrarPDF(
   data: CuentasPorCobrarPDFData,
 ) {
   const { projectName, rows, totals } = data;
@@ -434,19 +434,16 @@ export async function generateCuentasPorCobrarPDF(
   hLine(page, y + 10, LGRAY, 0.4);
 
   // ── Download ──────────────────────────────────────────────────────────────
-  const pdfBytes = await pdfDoc.save();
-  const blob = new Blob([new Uint8Array(pdfBytes)], {
-    type: "application/pdf",
-  });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
   const safeName = projectName
     .replace(/\s+/g, "_")
     .replace(/[^a-zA-Z0-9_-]/g, "");
-  link.download = `Estado_Cuenta_${safeName}_${today.replace(/\//g, "-")}.pdf`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return {
+    bytes: await pdfDoc.save(),
+    filename: `Estado_Cuenta_${safeName}_${today.replace(/\//g, "-")}.pdf`,
+  };
+}
+
+export async function generateCuentasPorCobrarPDF(data: CuentasPorCobrarPDFData) {
+  const { bytes, filename } = await construirCuentasPorCobrarPDF(data);
+  descargarPdf(bytes, filename);
 }

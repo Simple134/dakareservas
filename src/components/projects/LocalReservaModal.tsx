@@ -366,47 +366,49 @@ export function LocalReservaModal({
                         </div>
                       </div>
 
-                      {/* Status edit + save */}
-                      <div className="flex items-center gap-2 shrink-0">
-                        <select
-                          value={currentStatus}
-                          onChange={(e) =>
-                            setPaymentStatuses((prev) => ({
-                              ...prev,
-                              [payment.id]: e.target.value,
-                            }))
-                          }
-                          className="px-2 py-1 text-xs border border-rule-strong rounded-lg focus:ring-2 focus:ring-gold"
-                        >
-                          <option value="approved">Aprobado</option>
-                          <option value="rejected">Rechazado</option>
-                        </select>
-                        {isDirty && (
-                          <button
-                            onClick={() => handleSavePaymentStatus(payment)}
-                            disabled={isSaving}
-                            className="p-1.5 text-xs text-white bg-shell rounded-lg hover:bg-shell-3 disabled:opacity-50"
+                      {/* Los pagos del embudo (id negativo) son de solo lectura */}
+                      {payment.id > 0 && (
+                        <div className="flex items-center gap-2 shrink-0">
+                          <select
+                            value={currentStatus}
+                            onChange={(e) =>
+                              setPaymentStatuses((prev) => ({
+                                ...prev,
+                                [payment.id]: e.target.value,
+                              }))
+                            }
+                            className="px-2 py-1 text-xs border border-rule-strong rounded-lg focus:ring-2 focus:ring-gold"
                           >
-                            {isSaving ? (
+                            <option value="approved">Aprobado</option>
+                            <option value="rejected">Rechazado</option>
+                          </select>
+                          {isDirty && (
+                            <button
+                              onClick={() => handleSavePaymentStatus(payment)}
+                              disabled={isSaving}
+                              className="p-1.5 text-xs text-white bg-shell rounded-lg hover:bg-shell-3 disabled:opacity-50"
+                            >
+                              {isSaving ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                "Guardar"
+                              )}
+                            </button>
+                          )}
+                          <button
+                            onClick={() => handleDeletePayment(payment)}
+                            disabled={isDeleting}
+                            className="p-1.5 text-ink-3 hover:text-danger transition-colors rounded disabled:opacity-50"
+                            title="Eliminar pago"
+                          >
+                            {isDeleting ? (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
                             ) : (
-                              "Guardar"
+                              <Trash2 className="w-3.5 h-3.5" />
                             )}
                           </button>
-                        )}
-                        <button
-                          onClick={() => handleDeletePayment(payment)}
-                          disabled={isDeleting}
-                          className="p-1.5 text-ink-3 hover:text-danger transition-colors rounded disabled:opacity-50"
-                          title="Eliminar pago"
-                        >
-                          {isDeleting ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <Trash2 className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                      </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })}

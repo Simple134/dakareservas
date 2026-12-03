@@ -5,6 +5,7 @@ import {
   aplicadoEn,
   convertir,
   esMoneda,
+  otraMoneda,
   type Moneda,
 } from "@/src/lib/locales/moneda";
 
@@ -33,6 +34,8 @@ export interface CuentaLocal {
    * Efectivo recibido en cada moneda, sin convertir.
    */
   recibido: Record<Moneda, number>;
+  /** Todo lo recibido llevado a pesos pago por pago, cada uno con su tasa. */
+  recibidoDOP: number;
 }
 
 export interface TotalMoneda {
@@ -64,11 +67,19 @@ export function cuentaDeLocal(
   const idsReserva = new Set(delLocal.map((r) => r.data?.id));
 
   const cobradoPor: Record<Moneda, number> = { USD: 0, DOP: 0 };
+  // Pagos de la reserva con su tasa (`exchange_rate`), si la traen.
+  // Los que no la traen se suman aparte y se convierten juntos, a la fija.
+  const sinTasa: Record<Moneda, number> = { USD: 0, DOP: 0 };
+  const conTasa: { monto: number; moneda: Moneda; tasa: number }[] = [];
   for (const p of pagos) {
     if (p.data?.status !== "approved") continue;
     if (!idsReserva.has(p.data?.allocation_id)) continue;
     if (!esMoneda(p.data?.currency)) continue;
-    cobradoPor[p.data.currency] += Number(p.data?.amount) || 0;
+    const monto = Number(p.data?.amount) || 0;
+    cobradoPor[p.data.currency] += monto;
+    const tasa = Number(p.data?.exchange_rate);
+    if (tasa > 0) conTasa.push({ monto, moneda: p.data.currency, tasa });
+    else sinTasa[p.data.currency] += monto;
   }
 
   // La reserva dice USD incluso en locales que se cobran en pesos (el 107),
@@ -89,6 +100,18 @@ export function cuentaDeLocal(
     ? local.data.currency
     : inferida;
 
+  // Lo cobrado por la reserva llevado a `hacia`, cada pago con su tasa.
+  const enMonedaReserva = (hacia: Moneda): number => {
+    const otra = otraMoneda(hacia);
+    return (
+      cobradoPor[hacia] +
+      convertir(sinTasa[otra], otra, hacia) +
+      conTasa
+        .filter((p) => p.moneda === otra)
+        .reduce((s, p) => s + convertir(p.monto, otra, hacia, p.tasa), 0)
+    );
+  };
+
   // Los pagos manuales del modal «Pagos» se guardan dentro del propio local,
   // cada uno en su moneda; aquí se llevan a la moneda del local con su tasa.
   const manuales = (
@@ -104,16 +127,27 @@ export function cuentaDeLocal(
     recibido[esMoneda(p.currency) ? p.currency : moneda] += Number(p.amount);
   }
 
-  const valor = Number(local.data?.total_value) || 0;
-  // Los pagos de la reserva en la otra moneda no traen tasa: van a la fija.
-  const otra: Moneda = moneda === "USD" ? "DOP" : "USD";
-  const cobrado =
+  // Cada pago a su tasa; el que no la trae, a la fija.
+  const recibidoDOP =
     Math.round(
-      (cobradoPor[moneda] +
-        convertir(cobradoPor[otra], otra, moneda) +
-        aplicadoManual) *
+      (enMonedaReserva("DOP") +
+        manuales.reduce(
+          (s, p) =>
+            s +
+            convertir(
+              Number(p.amount),
+              esMoneda(p.currency) ? p.currency : moneda,
+              "DOP",
+              p.tasa,
+            ),
+          0,
+        )) *
         100,
     ) / 100;
+
+  const valor = Number(local.data?.total_value) || 0;
+  const cobrado =
+    Math.round((enMonedaReserva(moneda) + aplicadoManual) * 100) / 100;
   const clienteId =
     reserva?.data?.persona_fisica_id || reserva?.data?.persona_juridica_id;
 
@@ -132,6 +166,7 @@ export function cuentaDeLocal(
     pendiente: Math.max(0, Math.round((valor - cobrado) * 100) / 100),
     progreso: valor > 0 ? Math.min(100, (cobrado / valor) * 100) : 0,
     recibido,
+    recibidoDOP,
   };
 }
 
@@ -162,17 +197,21 @@ export function totalesPorMoneda(cuentas: CuentaLocal[]): TotalMoneda[] {
     .filter((t) => t.locales > 0);
 }
 
-/** Todo lo ya recibido por locales, vendidos o reservados, sin convertir. */
+/**
+ * Todo lo ya recibido por locales, vendidos o reservados: el desglose por
+ * moneda sin convertir y `enPesos`, convertido pago por pago.
+ */
 export function cobradoEnLocales(
   locales: AppData[],
   reservas: AppData[],
   pagos: AppData[],
-): Record<Moneda, number> {
-  const total: Record<Moneda, number> = { USD: 0, DOP: 0 };
+): Record<Moneda, number> & { enPesos: number } {
+  const total = { USD: 0, DOP: 0, enPesos: 0 };
   for (const local of locales) {
     const c = cuentaDeLocal(local, reservas, pagos);
     total.USD += c.recibido.USD;
     total.DOP += c.recibido.DOP;
+    total.enPesos += c.recibidoDOP;
   }
   return total;
 }

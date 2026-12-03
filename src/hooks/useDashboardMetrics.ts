@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { useErp } from "@/src/context/ErpContext";
 import { Division, PendingRecord } from "@/src/types/erp";
+import { aPesos } from "@/src/lib/locales/moneda";
 
 /* Único lugar donde se derivan las cifras del dashboard.
  *
@@ -132,17 +133,17 @@ export function useDashboardMetrics(): DashboardMetrics {
     for (const item of items) {
       // isSell se serializa como 0/1, no como booleano.
       const esVenta = Number(item.isSell) === 1;
-      if (esVenta) salesNet += item.subTotal || 0;
-      else purchasesNet += item.subTotal || 0;
+      if (esVenta) salesNet += aPesos(item.subTotal, item.currency);
+      else purchasesNet += aPesos(item.subTotal, item.currency);
 
       if (item.divisionId) {
         const a = acc(item.divisionId);
         a.count += 1;
         if (esVenta) {
-          a.invoiced += item.amount || 0;
-          a.collected += item.paid || 0;
+          a.invoiced += aPesos(item.amount, item.currency);
+          a.collected += aPesos(item.paid, item.currency);
         } else {
-          a.spent += item.amount || 0;
+          a.spent += aPesos(item.amount, item.currency);
         }
       }
     }

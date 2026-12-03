@@ -7,6 +7,7 @@
  */
 import { supabaseAdmin } from "@/src/lib/supabase/admin";
 import { mapRecord, type Row } from "./mappers";
+import { syncJournalBestEffort } from "./accounting";
 import {
   assertFiscalNumeralAvailable,
   getNextInvoiceNumeral,
@@ -135,6 +136,7 @@ export async function createPendingRecord(
       .eq("id", data.id);
     if (errorNcf) fallar(`guardar el NCF ${taxId} en la factura`, errorNcf);
   }
+  await syncJournalBestEffort();
 
   return {
     id: data.id,
@@ -235,6 +237,7 @@ export async function updatePendingRecord(
   if (error) fallar("actualizar documento", error);
 
   await registrarEvento(id, "invoice:updated", { new: patch });
+  await syncJournalBestEffort();
   return searchPendingRecords({ ids: [id], includeArchived: "true" });
 }
 
@@ -246,6 +249,7 @@ export async function archivePendingRecord(
     .update({ archived_at: new Date().toISOString() })
     .eq("id", id);
   if (error) fallar("archivar documento", error);
+  await syncJournalBestEffort();
   return searchPendingRecords({ ids: [id], includeArchived: "true" });
 }
 
@@ -257,6 +261,7 @@ export async function deletePendingRecord(
     .delete()
     .eq("id", id);
   if (error) fallar("eliminar documento", error);
+  await syncJournalBestEffort();
   return {
     items: [],
     totalItems: 0,
@@ -396,6 +401,7 @@ export async function payPendingRecord(
   await registrarEvento(data.pendingRecordId, "invoice:paid", {
     amount: data.amount,
   });
+  await syncJournalBestEffort();
   return data;
 }
 
@@ -409,6 +415,7 @@ export async function createFromPendingRecord(data: {
     { p_source_id: data.id, p_type: data.type },
   );
   if (error) fallar("convertir documento", error);
+  await syncJournalBestEffort();
   return {
     id: nuevo.id,
     status: nuevo.state,

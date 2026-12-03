@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import type { RealtimePostgresChangesPayload } from "@supabase/supabase-js";
 import { supabase } from "@/src/lib/supabase/client";
 import type { AppData } from "@/src/types/erp";
@@ -64,6 +64,7 @@ export function useAppDataRealtime(
 ) {
   // El callback cambia en cada render; el canal no debe reabrirse por eso.
   const ultimo = useRef(onCambio);
+  const instancia = useId();
   useEffect(() => {
     ultimo.current = onCambio;
   });
@@ -71,7 +72,10 @@ export function useAppDataRealtime(
   useEffect(() => {
     if (!uniqueId) return;
     const canal = supabase
-      .channel(`app_data:${uniqueId}`)
+      // Un nombre por suscriptor: dos canales con el mismo tema en la misma
+      // página hacen que Realtime responda «mismatch between server and
+      // client bindings».
+      .channel(`app_data:${uniqueId}:${instancia}`)
       .on(
         "postgres_changes",
         {
@@ -109,5 +113,5 @@ export function useAppDataRealtime(
     return () => {
       supabase.removeChannel(canal);
     };
-  }, [uniqueId]);
+  }, [uniqueId, instancia]);
 }

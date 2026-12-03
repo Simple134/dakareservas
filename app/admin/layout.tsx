@@ -32,6 +32,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
     if (pathname.includes("/items")) return "items";
     if (pathname.includes("/invoice")) return "invoice";
     if (pathname.includes("/reports")) return "reports";
+    if (pathname.includes("/contabilidad")) return "contabilidad";
     if (pathname.includes("/settings")) return "settings";
     if (pathname.includes("/projects/")) {
       const parts = pathname.split("/projects/");

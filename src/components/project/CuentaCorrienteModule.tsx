@@ -49,6 +49,8 @@ export interface CuentaRow {
   isrRetenido: number;
   montoTotal: number;
   montoAplicado: number;
+  /** Lo aplicado ya en pesos, pago por pago; solo lo traen los locales. */
+  aplicadoDOP?: number;
   balancePendiente: number;
 }
 
@@ -114,7 +116,12 @@ const sumar = (filas: CuentaRow[], convertir: boolean): Sumas => {
   };
   for (const r of filas)
     for (const c of CAMPOS)
-      t[c] += convertir ? enPesos(r[c], monedaDe(r)) : r[c];
+      t[c] +=
+        convertir && c === "montoAplicado" && typeof r.aplicadoDOP === "number"
+          ? r.aplicadoDOP
+          : convertir
+            ? enPesos(r[c], monedaDe(r))
+            : r[c];
   return t;
 };
 
@@ -280,7 +287,7 @@ export function CuentaCorrienteModule({
             itbis: enPesos(r.itbis, m),
             isrRetenido: enPesos(r.isrRetenido, m),
             montoTotal: enPesos(r.montoTotal, m),
-            montoAplicado: enPesos(r.montoAplicado, m),
+            montoAplicado: r.aplicadoDOP ?? enPesos(r.montoAplicado, m),
             balancePendiente: enPesos(r.balancePendiente, m),
           };
         }),
