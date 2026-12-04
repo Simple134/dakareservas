@@ -1,8 +1,12 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { Users, Briefcase, Loader2 } from "lucide-react";
 import { Badge } from "@/src/components/ui/badge";
+import { cn } from "@/src/lib/utils";
+import { moneyIn } from "@/src/lib/format";
+import { useCuentasLocales } from "@/src/hooks/useCuentasLocales";
+import type { Moneda } from "@/src/lib/locales/moneda";
 import { SearchInput } from "@/src/components/ui/search-input";
 import {
   Table,
@@ -22,6 +26,24 @@ export function ClientesSection({ uniqueId }: ClientesSectionProps) {
   const [clientsData, setClientsData] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
+  const { cuentas } = useCuentasLocales(uniqueId);
+
+  // Atraso por cliente: suma por moneda (no se convierten) y el mayor de los días.
+  const atrasoPorCliente = useMemo(() => {
+    const mapa = new Map<
+      string,
+      { montos: Partial<Record<Moneda, number>>; dias: number }
+    >();
+    for (const c of cuentas) {
+      if (!c.clienteId || !c.atraso?.enAtraso) continue;
+      const previo = mapa.get(c.clienteId) ?? { montos: {}, dias: 0 };
+      previo.montos[c.moneda] =
+        (previo.montos[c.moneda] ?? 0) + c.atraso.montoAtrasado;
+      previo.dias = Math.max(previo.dias, c.atraso.diasAtraso);
+      mapa.set(c.clienteId, previo);
+    }
+    return mapa;
+  }, [cuentas]);
 
   useEffect(() => {
     const fetchClients = async () => {
@@ -139,67 +161,88 @@ export function ClientesSection({ uniqueId }: ClientesSectionProps) {
                 Ningún cliente coincide con «{searchTerm}».
               </TableEmpty>
             ) : (
-              clientes.map((client) => (
-                <TableRow key={client.id}>
-                  <TableCell>
-                    <div className="flex items-center gap-2.5">
-                      <span
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-paper-3"
-                        aria-hidden
+              clientes.map((client) => {
+                const atraso = atrasoPorCliente.get(String(client.data?.id));
+                return (
+                  <TableRow
+                    key={client.id}
+                    className={cn(
+                      atraso && "border-l-2 border-l-red-600 bg-red-50",
+                    )}
+                  >
+                    <TableCell>
+                      <div className="flex items-center gap-2.5">
+                        <span
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-paper-3"
+                          aria-hidden
+                        >
+                          {isCompany(client) ? (
+                            <Briefcase
+                              className="h-4 w-4 text-ink-2"
+                              strokeWidth={1.75}
+                            />
+                          ) : (
+                            <Users
+                              className="h-4 w-4 text-ink-2"
+                              strokeWidth={1.75}
+                            />
+                          )}
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block truncate text-[0.8125rem] font-medium text-ink">
+                            {getClientName(client)}
+                          </span>
+                          <span className="block text-[0.75rem] text-ink-3">
+                            {isCompany(client) ? "Empresa" : "Persona física"}
+                          </span>
+                        </span>
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-[0.8125rem] text-ink-2">
+                      {client.data?.email || (
+                        <span className="text-ink-3">Sin correo</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="tabular text-[0.8125rem] text-ink-2">
+                      {isCompany(client)
+                        ? client.data?.rnc
+                          ? `RNC ${client.data.rnc}`
+                          : "—"
+                        : client.data?.identification || "—"}
+                    </TableCell>
+                    <TableCell className="tabular text-[0.8125rem] text-ink-2">
+                      {client.data?.phone || (
+                        <span className="text-ink-3">Sin teléfono</span>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <Badge
+                        variant={
+                          client.data?.status === "active"
+                            ? "success"
+                            : "warning"
+                        }
+                        dot
                       >
-                        {isCompany(client) ? (
-                          <Briefcase
-                            className="h-4 w-4 text-ink-2"
-                            strokeWidth={1.75}
-                          />
-                        ) : (
-                          <Users
-                            className="h-4 w-4 text-ink-2"
-                            strokeWidth={1.75}
-                          />
-                        )}
-                      </span>
-                      <span className="min-w-0">
-                        <span className="block truncate text-[0.8125rem] font-medium text-ink">
-                          {getClientName(client)}
+                        {client.data?.status === "active"
+                          ? "Activo"
+                          : "Pendiente"}
+                      </Badge>
+                      {atraso && (
+                        <span className="mt-1 block text-[0.75rem] font-medium text-red-700">
+                          Atrasado{" "}
+                          {(["DOP", "USD"] as const)
+                            .filter((m) => atraso.montos[m])
+                            .map((m) => moneyIn(atraso.montos[m]!, m))
+                            .join(" + ")}{" "}
+                          · hasta {atraso.dias}{" "}
+                          {atraso.dias === 1 ? "día" : "días"}
                         </span>
-                        <span className="block text-[0.75rem] text-ink-3">
-                          {isCompany(client) ? "Empresa" : "Persona física"}
-                        </span>
-                      </span>
-                    </div>
-                  </TableCell>
-                  <TableCell className="text-[0.8125rem] text-ink-2">
-                    {client.data?.email || (
-                      <span className="text-ink-3">Sin correo</span>
-                    )}
-                  </TableCell>
-                  <TableCell className="tabular text-[0.8125rem] text-ink-2">
-                    {isCompany(client)
-                      ? client.data?.rnc
-                        ? `RNC ${client.data.rnc}`
-                        : "—"
-                      : client.data?.identification || "—"}
-                  </TableCell>
-                  <TableCell className="tabular text-[0.8125rem] text-ink-2">
-                    {client.data?.phone || (
-                      <span className="text-ink-3">Sin teléfono</span>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    <Badge
-                      variant={
-                        client.data?.status === "active" ? "success" : "warning"
-                      }
-                      dot
-                    >
-                      {client.data?.status === "active"
-                        ? "Activo"
-                        : "Pendiente"}
-                    </Badge>
-                  </TableCell>
-                </TableRow>
-              ))
+                      )}
+                    </TableCell>
+                  </TableRow>
+                );
+              })
             )}
           </TableBody>
         </Table>

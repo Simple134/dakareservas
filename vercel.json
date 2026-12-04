@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "recordatorios-atraso": {
+      "schedule": "0 9 * * *",
+      "timezone": "America/Santo_Domingo",
+      "path": "/api/cron/atrasos",
+      "requestMethod": "GET"
+    }
+  }
+}

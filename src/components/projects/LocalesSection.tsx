@@ -20,6 +20,7 @@ import { LocalPaymentsModal } from "@/src/components/projects/LocalPaymentsModal
 import { LocalReservaModal } from "@/src/components/projects/LocalReservaModal";
 import type { AppData } from "@/src/types/erp";
 import { cuentaDeLocal } from "@/src/lib/locales/receivables";
+import { useCuentasLocales } from "@/src/hooks/useCuentasLocales";
 import { esPagoEliminado } from "@/src/lib/locales/pagosReserva";
 
 interface LocalesSectionProps {
@@ -42,6 +43,12 @@ export function LocalesSection({
   const [reservasData, setReservasData] = useState<AppData[]>([]);
   const [paymentsData, setPaymentsData] = useState<AppData[]>([]);
   const [clientesData, setClientesData] = useState<AppData[]>([]);
+  // El atraso sale de las cuentas por cobrar: aquí solo se lee, no se recalcula.
+  const {
+    cuentas: cuentasAtraso,
+    planes,
+    reintentar: recargarAtraso,
+  } = useCuentasLocales(uniqueId);
 
   // Filters
   const [searchTerm, setSearchTerm] = useState(initialSearch);
@@ -196,6 +203,7 @@ export function LocalesSection({
     setLocalesData((prev) =>
       prev.map((l) => (l.id === updatedLocal.id ? updatedLocal : l)),
     );
+    recargarAtraso();
   };
 
   const handleReservaUpdated = (updated: AppData) => {
@@ -208,10 +216,12 @@ export function LocalesSection({
     setPaymentsData((prev) =>
       prev.map((p) => (p.id === updated.id ? updated : p)),
     );
+    recargarAtraso();
   };
 
   const handlePaymentDeleted = (id: number) => {
     setPaymentsData((prev) => prev.filter((p) => p.id !== id));
+    recargarAtraso();
   };
 
   const filtered = getFilteredLocales();
@@ -390,6 +400,10 @@ export function LocalesSection({
             const paymentCurrency = cuenta.moneda;
             const paidPct = Math.round(cuenta.progreso);
             const showPayments = hasPaymentsView(local.data?.status);
+            const atraso =
+              cuentasAtraso.find((c) => c.localId === cuenta.localId)?.atraso ??
+              null;
+            const atrasado = atraso?.enAtraso === true;
 
             return (
               <div
@@ -398,6 +412,7 @@ export function LocalesSection({
                   "rounded-[12px] border border-l-2 border-rule bg-paper p-4",
                   "shadow-[0_1px_2px_rgba(7,35,75,0.04)]",
                   statusRail(local.data?.status || ""),
+                  atrasado && "border-l-red-600 bg-red-50",
                 )}
               >
                 {/* Card header */}
@@ -409,6 +424,12 @@ export function LocalesSection({
                     <p className="text-[0.75rem] text-ink-3">
                       Nivel {local.data?.level}
                     </p>
+                    {atraso?.enAtraso && (
+                      <span className="mt-1 inline-block rounded-[6px] border border-red-200 bg-red-50 px-2 py-0.5 text-[0.75rem] font-medium text-red-700">
+                        Atrasado · {atraso.diasAtraso}{" "}
+                        {atraso.diasAtraso === 1 ? "día" : "días"}
+                      </span>
+                    )}
                   </div>
                   <div className="flex items-center gap-1.5">
                     <Badge
@@ -611,6 +632,17 @@ export function LocalesSection({
           onSaved={handlePaymentsSaved}
           onPagoActualizado={handlePaymentUpdated}
           onPagoEliminado={handlePaymentDeleted}
+          plan={
+            planes.find(
+              (p) => p.local_id === Number(paymentsModal.local?.data?.id),
+            ) ?? null
+          }
+          atraso={
+            cuentasAtraso.find(
+              (c) => c.localId === Number(paymentsModal.local?.data?.id),
+            )?.atraso ?? null
+          }
+          onPlanCambiado={recargarAtraso}
         />
       )}
 

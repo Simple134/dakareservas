@@ -8,6 +8,8 @@ import { NativeSelect } from "@/src/components/ui/native-select";
 import { useBancos } from "@/src/lib/locales/useBancos";
 import { ConfirmDialog } from "@/src/components/ui/confirm-dialog";
 import { FieldError, Modal, ModalSection } from "@/src/components/ui/modal";
+import { PlanDePagoEditor } from "@/src/components/projects/PlanDePagoEditor";
+import type { Atraso, PlanGuardado } from "@/src/lib/locales/atraso";
 import type { AppData } from "@/src/types/erp";
 import {
   TASA_USD_DOP,
@@ -61,6 +63,10 @@ interface LocalPaymentsModalProps {
   onPagoActualizado: (pago: AppData) => void;
   /** Un pago de la reserva se archivó: el padre lo saca de su lista. */
   onPagoEliminado: (id: number) => void;
+  plan?: PlanGuardado | null;
+  atraso?: Atraso | null;
+  /** El plan se guardó o se quitó: el padre vuelve a cargar los planes. */
+  onPlanCambiado?: () => void;
 }
 
 const hoy = () => {
@@ -118,6 +124,9 @@ export function LocalPaymentsModal({
   onSaved,
   onPagoActualizado,
   onPagoEliminado,
+  plan = null,
+  atraso = null,
+  onPlanCambiado,
 }: LocalPaymentsModalProps) {
   const [payments, setPayments] = useState<LocalPayment[]>(
     (local.data?.payments as LocalPayment[] | undefined) ?? [],
@@ -1079,6 +1088,17 @@ export function LocalPaymentsModal({
                 </tbody>
               </table>
             </div>
+          )}
+
+          {onPlanCambiado && local.data?.status === "VENDIDO" && (
+            <PlanDePagoEditor
+              key={plan?.id ?? "nuevo"}
+              localId={Number(local.data?.id)}
+              moneda={estado.moneda}
+              plan={plan}
+              atraso={atraso}
+              onCambio={onPlanCambiado}
+            />
           )}
 
           {/* Dentro del Dialog: fuera de él lo tapa el overlay de Radix y un clic ahí cerraría el modal. */}

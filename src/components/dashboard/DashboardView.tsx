@@ -13,7 +13,8 @@ import { FilterChip } from "@/src/components/ui/filter-chip";
 import { useRouter } from "next/navigation";
 import { useErp } from "@/src/context/ErpContext";
 import { useDashboardMetrics } from "@/src/hooks/useDashboardMetrics";
-import { moneyShort, count } from "@/src/lib/format";
+import { moneyShort, moneyIn, count } from "@/src/lib/format";
+import { useAtrasoGlobal } from "@/src/hooks/useAtrasoGlobal";
 
 /* Hallmark · design-system: design.md · familia Workbench
  *
@@ -44,6 +45,12 @@ export function DashboardView() {
   const { pendingRecords } = useErp();
   const m = useDashboardMetrics();
   const router = useRouter();
+  const { resumen: atraso, cargando: cargandoAtraso } = useAtrasoGlobal();
+  const montoAtrasado =
+    (["DOP", "USD"] as const)
+      .filter((mo) => atraso.montos[mo])
+      .map((mo) => moneyIn(atraso.montos[mo]!, mo))
+      .join(" + ") || "Sin atrasos";
 
   const kpis: KPI[] = [
     {
@@ -69,6 +76,15 @@ export function DashboardView() {
       value: m.activeProjects,
       icon: "Building2",
       hint: `${count(m.projects.length)} proyectos registrados`,
+    },
+    {
+      title: "Clientes en atraso",
+      value: atraso.clientes,
+      icon: "Users",
+      hint:
+        atraso.clientes > 0
+          ? `${montoAtrasado} · ${count(atraso.locales)} locales`
+          : "Ningún plan de pago atrasado",
     },
   ];
 
@@ -135,7 +151,14 @@ export function DashboardView() {
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {kpis.map((kpi) => (
-            <KPICard key={kpi.title} kpi={kpi} loading={m.isLoading} />
+            <KPICard
+              key={kpi.title}
+              kpi={kpi}
+              loading={
+                m.isLoading ||
+                (kpi.title === "Clientes en atraso" && cargandoAtraso)
+              }
+            />
           ))}
         </div>
 

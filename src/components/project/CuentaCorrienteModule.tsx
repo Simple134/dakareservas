@@ -52,6 +52,10 @@ export interface CuentaRow {
   /** Lo aplicado ya en pesos, pago por pago; solo lo traen los locales. */
   aplicadoDOP?: number;
   balancePendiente: number;
+  /** Solo los locales con cuenta lo traen; viene de `CuentaLocal.atraso`. */
+  estadoPlan?: "alDia" | "atraso" | "sinPlan";
+  diasAtraso?: number;
+  montoAtrasado?: number;
 }
 
 export interface CuentaTotals {
@@ -171,6 +175,7 @@ export function CuentaCorrienteModule({
   const [isDownloading, setIsDownloading] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [searchQuery, setSearchQuery] = useState("");
+  const [soloAtraso, setSoloAtraso] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -215,16 +220,21 @@ export function CuentaCorrienteModule({
     [facturas, extraRows],
   );
 
+  const conEstado = (extraRows ?? []).some((r) => r.estadoPlan);
+
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return allRows;
-    return allRows.filter(
+    const base = soloAtraso
+      ? allRows.filter((r) => r.estadoPlan === "atraso")
+      : allRows;
+    if (!q) return base;
+    return base.filter(
       (r) =>
         r.descripcion.toLowerCase().includes(q) ||
         (r.detalle ?? "").toLowerCase().includes(q) ||
         fechaCorta(r.fecha).includes(q),
     );
-  }, [allRows, searchQuery]);
+  }, [allRows, searchQuery, soloAtraso]);
 
   const totals: CuentaTotals = useMemo(() => sumar(allRows, true), [allRows]);
 
@@ -248,7 +258,7 @@ export function CuentaCorrienteModule({
   const desglose = (campo: (typeof CAMPOS)[number]) =>
     porMoneda.map((g) => moneyIn(g.sumas[campo], g.moneda)).join(" + ");
 
-  const columnas = onVerLocal ? 8 : 7;
+  const columnas = 7 + (onVerLocal ? 1 : 0) + (conEstado ? 1 : 0);
 
   const totalPages = Math.max(
     1,
@@ -376,6 +386,20 @@ export function CuentaCorrienteModule({
                 }}
                 placeholder="Buscar por descripción o fecha…"
               />
+              {conEstado && (
+                <label className="flex shrink-0 items-center gap-2 text-[0.8125rem] text-ink">
+                  <input
+                    type="checkbox"
+                    checked={soloAtraso}
+                    onChange={(e) => {
+                      setSoloAtraso(e.target.checked);
+                      setCurrentPage(1);
+                    }}
+                    className="h-4 w-4"
+                  />
+                  Solo en atraso
+                </label>
+              )}
               <Button
                 variant="outline"
                 size="sm"
@@ -430,6 +454,7 @@ export function CuentaCorrienteModule({
                   <TableHead numeric>Monto total</TableHead>
                   <TableHead numeric>{labels.aplicado}</TableHead>
                   <TableHead numeric>Balance</TableHead>
+                  {conEstado && <TableHead>Estado</TableHead>}
                   {onVerLocal && (
                     <TableHead>
                       <span className="sr-only">Acciones</span>
@@ -442,13 +467,21 @@ export function CuentaCorrienteModule({
                   <TableEmpty colSpan={columnas}>{labels.vacio}</TableEmpty>
                 ) : filteredRows.length === 0 ? (
                   <TableEmpty colSpan={columnas}>
-                    Ningún documento coincide con «{searchQuery}».
+                    {soloAtraso && !searchQuery
+                      ? "Ningún local está en atraso."
+                      : `Ningún documento coincide con «${searchQuery}».`}
                   </TableEmpty>
                 ) : (
                   pageRows.map((row) => {
                     const m = monedaDe(row);
                     return (
-                      <TableRow key={row.id}>
+                      <TableRow
+                        key={row.id}
+                        className={cn(
+                          row.estadoPlan === "atraso" &&
+                            "border-l-2 border-l-red-600 bg-red-50",
+                        )}
+                      >
                         <TableCell className="tabular whitespace-nowrap text-[0.75rem] text-ink-3">
                           {fechaCorta(row.fecha)}
                         </TableCell>
@@ -498,6 +531,23 @@ export function CuentaCorrienteModule({
                         >
                           {moneyIn(row.balancePendiente, m)}
                         </TableCell>
+                        {conEstado && (
+                          <TableCell className="whitespace-nowrap text-[0.8125rem]">
+                            {row.estadoPlan === "atraso" ? (
+                              <span className="font-medium text-red-700">
+                                En atraso · {row.diasAtraso}{" "}
+                                {row.diasAtraso === 1 ? "día" : "días"}
+                                <span className="block text-[0.75rem] font-normal">
+                                  {moneyIn(row.montoAtrasado ?? 0, m)}
+                                </span>
+                              </span>
+                            ) : row.estadoPlan === "alDia" ? (
+                              <span className="text-success">Al día</span>
+                            ) : (
+                              <span className="text-ink-3">Sin plan</span>
+                            )}
+                          </TableCell>
+                        )}
                         {onVerLocal && (
                           <TableCell className="whitespace-nowrap text-right">
                             {row.localId !== undefined && (

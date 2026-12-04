@@ -40,6 +40,13 @@ export function CuentasPorCobrarModule({
         balancePendiente: c.pendiente,
         moneda: c.moneda,
         localId: c.localId,
+        estadoPlan: !c.atraso
+          ? ("sinPlan" as const)
+          : c.atraso.enAtraso
+            ? ("atraso" as const)
+            : ("alDia" as const),
+        diasAtraso: c.atraso?.diasAtraso,
+        montoAtrasado: c.atraso?.montoAtrasado,
       })),
     [cuentas],
   );

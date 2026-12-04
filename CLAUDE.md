@@ -94,6 +94,15 @@ Day exchange rate: `src/lib/data/tasaDelDia.ts` reads the Banco Central referenc
 RD$/US$ toggle in Contabilidad and as the default rate for new locale payments. Banco
 Popular blocks server requests (Incapsula), so it can't be the source.
 
+Planes de pago y atraso (migration `20261204_planes_de_pago.sql`, applied 2026-12-03): `payment_plans`
+holds one recurring plan per sold locale (amount, frequency, start/end, `notify_client`,
+`last_notified_due`). The calculation is pure and lives in `src/lib/locales/atraso.ts`: a quota is
+overdue the day after its date, and the overdue amount is cumulative (`quotas due x amount - paid since
+start`, capped at the locale's pending balance). `cuentasPorCobrarDeLocales` fills `CuentaLocal.atraso`;
+components read it, never recompute. Routes: `/api/erp/paymentPlans` (answers `installed:false` without
+the table). A daily Vercel cron (`vercel.json`) calls `/api/cron/atrasos`, which emails the client once
+per oldest-overdue quota (`?dryRun=1` lists without sending).
+
 Verification scripts in `scripts/etl/`: `reconcile.mjs` (totals and states against the
 migrated source), `smoke.mjs` (functional writes, creates and cleans up after itself).
 
@@ -147,6 +156,7 @@ SUPABASE_SERVICE_ROLE_KEY           # server-only; required, the app refuses to 
 RESEND_API_KEY                      # for email actions in src/actions/
 NEXT_PUBLIC_SITE_URL
 API_AUTH_REQUIRED                   # optional; "true" makes proxy.ts guard /api/erp/*
+CRON_SECRET                         # required by /api/cron/atrasos (Bearer); without it the route answers 500
 ```
 
 The `GESTIONO_*` variables are no longer read by the app. `scripts/etl/` still needs them

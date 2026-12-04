@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { useAppDataRealtime } from "@/src/hooks/useAppDataRealtime";
 import { leerAppDataTipo } from "@/src/lib/locales/fetch";
+import { hoyRD, type PlanGuardado } from "@/src/lib/locales/atraso";
+import { leerPlanes } from "@/src/lib/locales/planes";
 import {
   cuentasPorCobrarDeLocales,
   type CuentaLocal,
@@ -13,20 +15,32 @@ type Estado = "cargando" | "listo" | "error";
 /** Locales vendidos del proyecto como cuentas por cobrar. Sin `uniqueId`, vacío. */
 export function useCuentasLocales(uniqueId?: string) {
   const [cuentas, setCuentas] = useState<CuentaLocal[]>([]);
+  const [planes, setPlanes] = useState<PlanGuardado[]>([]);
   const [estado, setEstado] = useState<Estado>(uniqueId ? "cargando" : "listo");
   const [intento, setIntento] = useState(0);
 
   useEffect(() => {
     if (!uniqueId) return;
     const controller = new AbortController();
-    Promise.all(
-      ["locales", "reservas", "payments", "User"].map((t) =>
-        leerAppDataTipo(uniqueId, t, controller.signal),
+    Promise.all([
+      Promise.all(
+        ["locales", "reservas", "payments", "User"].map((t) =>
+          leerAppDataTipo(uniqueId, t, controller.signal),
+        ),
       ),
-    )
-      .then(([locales, reservas, pagos, clientes]) => {
+      leerPlanes(controller.signal).catch(() => []),
+    ])
+      .then(([[locales, reservas, pagos, clientes], planes]) => {
+        setPlanes(planes);
         setCuentas(
-          cuentasPorCobrarDeLocales(locales, reservas, pagos, clientes),
+          cuentasPorCobrarDeLocales(
+            locales,
+            reservas,
+            pagos,
+            clientes,
+            planes,
+            hoyRD(),
+          ),
         );
         setEstado("listo");
       })
@@ -53,5 +67,5 @@ export function useCuentasLocales(uniqueId?: string) {
     setIntento((n) => n + 1);
   }, []);
 
-  return { cuentas, estado, reintentar };
+  return { cuentas, planes, estado, reintentar };
 }

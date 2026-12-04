@@ -43,3 +43,7 @@ Aplicadas fuera de aquí (ya en producción): `pending_records_computed`,
   la vista `journal_source_entries` (lo que debería existir) y `sync_journal_entries()`, que crea,
   anula y recrea los asientos de facturas, cobros/pagos de facturas y cobros de locales.
   Sin triggers: la app la llama tras guardar (`syncJournalBestEffort`) y desde el botón del Diario.
+- `20261204_planes_de_pago` (aplicada 2026-12-03 desde el SQL Editor). Tabla `payment_plans`: un plan de pago
+  recurrente por local vendido (monto, frecuencia, inicio y fin, aviso al cliente). Alimenta la detección
+  de atraso (`src/lib/locales/atraso.ts`) y el cron `/api/cron/atrasos`. Sin ella, las rutas responden
+  "sin plan" y nada se rompe.
