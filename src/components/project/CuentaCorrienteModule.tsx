@@ -543,8 +543,10 @@ export function CuentaCorrienteModule({
                               </span>
                             ) : row.estadoPlan === "alDia" ? (
                               <span className="text-success">Al día</span>
-                            ) : (
+                            ) : row.localId !== undefined ? (
                               <span className="text-ink-3">Sin plan</span>
+                            ) : (
+                              <span className="text-ink-3">—</span>
                             )}
                           </TableCell>
                         )}
