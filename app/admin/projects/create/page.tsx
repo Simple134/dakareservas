@@ -1,11 +1,28 @@
 "use client";
 import { ArrowLeft, Upload, Plus, X, FileCheck } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState, useEffect, DragEvent } from "react";
+import { useState, useEffect, useMemo, DragEvent } from "react";
 
 import { DivisionPayload, Beneficiary } from "@/src/types/erp";
 import AddBeneficiaryModal from "@/src/components/AddBeneficiaryModal";
 import { useErp } from "@/src/context/ErpContext";
+import { TipoProyectoSelector } from "@/src/components/project/TipoProyectoSelector";
+import type { TipoProyecto } from "@/src/lib/proyectos/tipo";
+import { ClientePicker } from "@/src/components/project/ClientePicker";
+import { PresupuestoEditor } from "@/src/components/project/PresupuestoEditor";
+import {
+  descargarPlantillaPresupuesto,
+  importarPresupuesto,
+} from "@/src/lib/presupuesto/client";
+import {
+  calcularPresupuesto,
+  categoriasDesdePresupuesto,
+} from "@/src/lib/presupuesto/calculo";
+import type { Presupuesto } from "@/src/types/presupuesto";
+import {
+  ProyectoCreado,
+  ProyectoCreadoModal,
+} from "@/src/components/project/ProyectoCreadoModal";
 
 interface BudgetCategory {
   id: string;
@@ -18,6 +35,9 @@ const CreateProject = () => {
   const router = useRouter();
   const { refreshDivisions } = useErp();
   const [loading, setLoading] = useState(false);
+  const [errorForm, setErrorForm] = useState<string | null>(null);
+  const [intento, setIntento] = useState(false);
+  const [creado, setCreado] = useState<ProyectoCreado | null>(null);
   const [clients, setClients] = useState<Beneficiary[]>([]);
   const [isClientModalOpen, setIsClientModalOpen] = useState(false);
 
@@ -39,6 +59,7 @@ const CreateProject = () => {
     fetchClients();
   }, []);
 
+  const [tipoProyecto, setTipoProyecto] = useState<TipoProyecto>("obra");
   const [projectName, setProjectName] = useState("");
   const [client, setClient] = useState("");
   const [location, setLocation] = useState("");
@@ -63,49 +84,49 @@ const CreateProject = () => {
   const [projectDescription, setProjectDescription] = useState("");
   const [isDragging, setIsDragging] = useState(false);
 
-  // Parse CSV file and populate budget categories
-  const parseCSVFile = async (file: File) => {
-    const text = await file.text();
-    const lines = text.split("\n").filter((line) => line.trim());
+  const [presupuesto, setPresupuesto] = useState<Presupuesto | null>(null);
+  const [avisos, setAvisos] = useState<string[]>([]);
+  const [errorArchivo, setErrorArchivo] = useState<string | null>(null);
+  const [leyendo, setLeyendo] = useState(false);
+  const calculo = useMemo(
+    () => (presupuesto ? calcularPresupuesto(presupuesto) : null),
+    [presupuesto],
+  );
 
-    // Skip header line
-    const dataLines = lines.slice(1);
+  // Con presupuesto importado, el total del proyecto es el total general.
+  useEffect(() => {
+    if (calculo)
+      setTotalBudget(
+        calculo.total.toLocaleString("en-US", {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        }),
+      );
+  }, [calculo]);
 
-    const categories: BudgetCategory[] = dataLines.map((line, index) => {
-      const [name, percentage, amount] = line
-        .split(",")
-        .map((item) => item.trim());
-      return {
-        id: Date.now().toString() + index,
-        name: name || `Categoría ${index + 1}`,
-        percentage: parseFloat(percentage) || 0,
-        amount: parseFloat(amount) || 0,
-      };
-    });
-
-    if (categories.length > 0) {
-      setBudgetCategories(categories);
-
-      // Calculate total budget from amounts
-      const total = categories.reduce((sum, cat) => sum + cat.amount, 0);
-      if (total > 0) {
-        const formattedTotal = total
-          .toString()
-          .replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-        setTotalBudget(formattedTotal);
-      }
+  const cargarArchivo = async (file: File) => {
+    setBudgetDocument(file);
+    setPresupuesto(null);
+    setAvisos([]);
+    setErrorArchivo(null);
+    if (!/\.(xlsx|xls|csv|txt)$/i.test(file.name)) return;
+    setLeyendo(true);
+    try {
+      const r = await importarPresupuesto(file);
+      setPresupuesto(r.presupuesto);
+      setAvisos(r.avisos);
+    } catch (error) {
+      setErrorArchivo(
+        error instanceof Error ? error.message : "No se pudo leer el archivo",
+      );
+    } finally {
+      setLeyendo(false);
     }
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
-      const file = e.target.files[0];
-      setBudgetDocument(file);
-
-      // If it's a CSV file, parse it
-      if (file.name.endsWith(".csv")) {
-        await parseCSVFile(file);
-      }
+      await cargarArchivo(e.target.files[0]);
     }
   };
 
@@ -134,15 +155,10 @@ const CreateProject = () => {
       );
 
       if (isValid) {
-        setBudgetDocument(file);
-
-        // If it's a CSV file, parse it
-        if (file.name.endsWith(".csv")) {
-          await parseCSVFile(file);
-        }
+        await cargarArchivo(file);
       } else {
-        alert(
-          "Tipo de archivo no válido. Por favor, suba PDF, Excel, Word o CSV.",
+        setErrorArchivo(
+          "Tipo de archivo no válido. Suba PDF, Excel, Word o CSV.",
         );
       }
     }
@@ -194,11 +210,14 @@ const CreateProject = () => {
   );
 
   const handleCreateProject = async () => {
+    if (loading) return;
+    setIntento(true);
     if (!projectName || !client || !totalBudget) {
-      alert("Por favor complete los campos obligatorios (*)");
+      setErrorForm("Complete los campos obligatorios (*).");
       return;
     }
 
+    setErrorForm(null);
     setLoading(true);
 
     try {
@@ -207,16 +226,22 @@ const CreateProject = () => {
         type: "PROJECT",
         subDivisionOf: 183,
         metadata: {
+          tipoProyecto,
           client,
           location,
           status: initialStatus,
           projectType,
           permissionCategory,
-          budget: parseFloat(totalBudget.replace(/,/g, "")) || 0,
+          budget: calculo
+            ? calculo.total
+            : parseFloat(totalBudget.replace(/,/g, "")) || 0,
           startDate,
           endDate,
           description: projectDescription,
-          budgetCategories,
+          budgetCategories: presupuesto
+            ? categoriasDesdePresupuesto(presupuesto, calculo ?? undefined)
+            : budgetCategories,
+          ...(presupuesto ? { presupuesto } : {}),
           budgetFileName: budgetDocument?.name,
         },
       };
@@ -236,15 +261,53 @@ const CreateProject = () => {
         );
       }
 
+      const division = await response.json().catch(() => null);
+
+      /* Un proyecto de locales usa su propio id de división como `unique_id`:
+       * las filas de app_data (locales, reservas, pagos) cuelgan de ese número. */
+      let aviso: string | undefined;
+      if (tipoProyecto === "locales") {
+        const unique_id = division?.id;
+        const vinculado =
+          unique_id !== undefined &&
+          (await fetch("/api/erp/divisions", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              id: unique_id,
+              metadata: { ...payload.metadata, unique_id },
+            }),
+          })
+            .then((r) => r.ok)
+            .catch(() => false));
+        if (!vinculado)
+          aviso =
+            "El proyecto se creó, pero no se pudo vincular a sus locales. Edítalo y guarda de nuevo para reintentar.";
+      }
+
       await refreshDivisions();
-      alert("Proyecto creado exitosamente");
-      router.push("/admin");
+      setCreado({
+        id: division?.id ?? undefined,
+        nombre: projectName,
+        cliente: client,
+        total: payload.metadata?.budget as number,
+        aviso,
+        ...(presupuesto
+          ? {
+              partidas: presupuesto.zonas.reduce(
+                (n, z) => n + z.partidas.length,
+                0,
+              ),
+              zonas: presupuesto.zonas.length,
+            }
+          : {}),
+      });
     } catch (error) {
       console.error("Error creating project:", error);
-      alert(
+      setErrorForm(
         error instanceof Error
           ? error.message
-          : "Error al crear el proyecto. Por favor intente nuevamente.",
+          : "Error al crear el proyecto. Intente nuevamente.",
       );
     } finally {
       setLoading(false);
@@ -280,6 +343,11 @@ const CreateProject = () => {
             </div>
 
             <div className="space-y-4">
+              <TipoProyectoSelector
+                value={tipoProyecto}
+                onChange={setTipoProyecto}
+              />
+
               <div>
                 <label className="block text-sm font-medium text-ink mb-2">
                   Nombre del Proyecto *
@@ -289,7 +357,12 @@ const CreateProject = () => {
                   placeholder="Ej: Casa Familiar Los Jardines"
                   value={projectName}
                   onChange={(e) => setProjectName(e.target.value)}
-                  className="w-full px-4 py-2 border border-rule-strong rounded-lg focus:ring-2 focus:ring-ink focus:border-transparent"
+                  aria-invalid={intento && !projectName}
+                  className={`w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-ink focus:border-transparent ${
+                    intento && !projectName
+                      ? "border-danger"
+                      : "border-rule-strong"
+                  }`}
                 />
               </div>
 
@@ -307,18 +380,12 @@ const CreateProject = () => {
                     Añadir nuevo Cliente
                   </button>
                 </div>
-                <select
+                <ClientePicker
+                  clientes={clients}
                   value={client}
-                  onChange={(e) => setClient(e.target.value)}
-                  className="w-full px-4 py-2 border border-rule-strong rounded-lg focus:ring-2 focus:ring-ink focus:border-transparent"
-                >
-                  <option value="">Seleccione un cliente</option>
-                  {clients.map((c) => (
-                    <option key={c.id} value={c.name}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setClient}
+                  onCrearNuevo={() => setIsClientModalOpen(true)}
+                />
               </div>
 
               <div>
@@ -398,6 +465,7 @@ const CreateProject = () => {
                   type="text"
                   placeholder="2,500,000"
                   value={totalBudget}
+                  readOnly={!!presupuesto}
                   onChange={(e) => {
                     let val = e.target.value.replace(/[^\d.]/g, "");
                     const parts = val.split(".");
@@ -410,9 +478,20 @@ const CreateProject = () => {
                     }
                     setTotalBudget(val);
                   }}
-                  className="w-full px-4 py-2 border border-rule-strong rounded-lg focus:ring-2 focus:ring-ink focus:border-transparent"
+                  aria-invalid={intento && !totalBudget}
+                  className={`w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-ink focus:border-transparent ${
+                    intento && !totalBudget
+                      ? "border-danger"
+                      : "border-rule-strong"
+                  }`}
                 />
               </div>
+
+              {presupuesto && (
+                <p className="text-xs text-ink-2">
+                  Es el total general del presupuesto importado.
+                </p>
+              )}
 
               <div>
                 <label className="block text-sm font-medium text-ink mb-2">
@@ -459,7 +538,7 @@ const CreateProject = () => {
                   : budgetDocument
                     ? "border-success bg-success-soft shadow-md"
                     : "border-rule-strong hover:border-info hover:bg-paper-2"
-              }`}
+              } has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-info`}
               onDragOver={handleDragOver}
               onDragLeave={handleDragLeave}
               onDrop={handleDrop}
@@ -467,9 +546,10 @@ const CreateProject = () => {
               <input
                 type="file"
                 id="budget-file"
-                accept=".pdf,.xlsx,.xls,.doc,.docx,.csv"
+                accept=".pdf,.xlsx,.xls,.doc,.docx,.csv,.txt"
                 onChange={handleFileUpload}
-                className="hidden"
+                aria-label="Subir documento de presupuesto"
+                className="sr-only"
               />
               <label htmlFor="budget-file" className="cursor-pointer block">
                 {budgetDocument ? (
@@ -488,9 +568,14 @@ const CreateProject = () => {
                       <p className="text-sm text-ink-2 font-medium bg-paper px-4 py-2 rounded-lg inline-block shadow-sm">
                         📄 {budgetDocument.name}
                       </p>
-                      {budgetDocument.name.endsWith(".csv") && (
+                      {leyendo && (
+                        <p className="text-xs text-ink-2 mt-2">
+                          Leyendo el presupuesto…
+                        </p>
+                      )}
+                      {presupuesto && (
                         <p className="text-xs text-success mt-2 font-medium">
-                          ✨ Tabla actualizada automáticamente
+                          Partidas importadas del archivo
                         </p>
                       )}
                     </div>
@@ -498,6 +583,9 @@ const CreateProject = () => {
                       onClick={(e) => {
                         e.preventDefault();
                         setBudgetDocument(null);
+                        setPresupuesto(null);
+                        setAvisos([]);
+                        setErrorArchivo(null);
                       }}
                       className="mt-2 text-sm text-ink-2 hover:text-danger underline transition-colors"
                     >
@@ -531,7 +619,8 @@ const CreateProject = () => {
                         Haga clic para subir o arrastre el archivo aquí
                       </p>
                       <p className="text-sm text-ink-3 mt-1">
-                        PDF, Excel, Word, CSV (máx. 10MB)
+                        Excel (.xlsx) o CSV con partidas; PDF y Word se adjuntan
+                        sin leer (máx. 10MB)
                       </p>
                     </div>
                   </div>
@@ -540,105 +629,132 @@ const CreateProject = () => {
             </div>
             <div className="mt-3 flex items-center justify-center gap-2 text-sm">
               <span className="text-ink-2">¿No tienes un formato?</span>
-              <a
-                href="/templates/presupuesto_ejemplo.csv"
-                download="presupuesto_ejemplo.csv"
-                className="text-ink hover:text-ink font-medium underline flex items-center gap-1"
+              <button
+                type="button"
+                onClick={descargarPlantillaPresupuesto}
+                className="text-ink hover:text-ink font-medium underline"
               >
-                📥 Descargar plantilla CSV de ejemplo
-              </a>
+                Descargar plantilla CSV de presupuesto
+              </button>
             </div>
           </div>
         </div>
 
-        <div className="bg-paper border border-rule rounded-lg p-6">
-          <div className="flex items-center gap-2 mb-4">
-            <h2 className="text-lg font-semibold text-ink">
-              Distribución del Presupuesto por Categorías
-            </h2>
-          </div>
-          <p className="text-sm text-ink-2 mb-4">
-            Asigne el consumo del presupuesto por categorías (Total:{" "}
-            {totalPercentage.toFixed(1)}%)
+        {errorArchivo && (
+          <p
+            role="alert"
+            className="rounded-lg border border-rule bg-danger-soft px-4 py-3 text-sm text-danger"
+          >
+            {errorArchivo}
           </p>
+        )}
 
-          <div className="space-y-3">
-            <div className="grid grid-cols-12 gap-2 text-xs font-semibold text-ink-2 pb-2 border-b">
-              <div className="col-span-4">Categoría</div>
-              <div className="col-span-3 text-center">%</div>
-              <div className="col-span-4 text-center">RD$</div>
-              <div className="col-span-1"></div>
-            </div>
-
-            {budgetCategories.map((category) => (
-              <div
-                key={category.id}
-                className="grid grid-cols-12 gap-2 items-center"
-              >
-                <div className="col-span-4">
-                  <input
-                    type="text"
-                    value={category.name}
-                    onChange={(e) =>
-                      setBudgetCategories((prev) =>
-                        prev.map((cat) =>
-                          cat.id === category.id
-                            ? { ...cat, name: e.target.value }
-                            : cat,
-                        ),
-                      )
-                    }
-                    className="w-full px-3 py-2 border border-rule-strong rounded-lg text-sm focus:ring-2 focus:ring-ink focus:border-transparent"
-                  />
-                </div>
-                <div className="col-span-3">
-                  <input
-                    type="number"
-                    value={category.percentage || ""}
-                    onChange={(e) =>
-                      updateCategoryPercentage(
-                        category.id,
-                        parseFloat(e.target.value) || 0,
-                      )
-                    }
-                    placeholder="0"
-                    className="w-full px-3 py-2 border border-rule-strong rounded-lg text-sm text-center focus:ring-2 focus:ring-ink focus:border-transparent"
-                  />
-                </div>
-                <div className="col-span-4">
-                  <input
-                    type="number"
-                    value={category.amount || ""}
-                    onChange={(e) =>
-                      updateCategoryAmount(
-                        category.id,
-                        parseFloat(e.target.value) || 0,
-                      )
-                    }
-                    placeholder="0"
-                    className="w-full px-3 py-2 border border-rule-strong rounded-lg text-sm text-center focus:ring-2 focus:ring-ink focus:border-transparent"
-                  />
-                </div>
-                <div className="col-span-1 flex justify-center">
-                  <button
-                    onClick={() => removeCategory(category.id)}
-                    className="text-ink-3 hover:text-danger transition-colors"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            ))}
-
-            <button
-              onClick={addCategory}
-              className="w-full py-2 border border-dashed border-rule-strong rounded-lg text-sm text-ink-2 hover:border-ink hover:text-ink transition-colors flex items-center justify-center gap-2"
-            >
-              <Plus className="w-4 h-4" />
-              Agregar Categoría
-            </button>
+        {presupuesto && (
+          <div className="bg-paper border border-rule rounded-lg p-6 space-y-4">
+            <h2 className="text-lg font-semibold text-ink">
+              Partidas del presupuesto
+            </h2>
+            {avisos.length > 0 && (
+              <ul className="list-disc space-y-1 rounded-lg bg-warning-soft px-8 py-3 text-sm text-ink">
+                {avisos.map((aviso) => (
+                  <li key={aviso}>{aviso}</li>
+                ))}
+              </ul>
+            )}
+            <PresupuestoEditor value={presupuesto} onChange={setPresupuesto} />
           </div>
-        </div>
+        )}
+
+        {!presupuesto && (
+          <div className="bg-paper border border-rule rounded-lg p-6">
+            <div className="flex items-center gap-2 mb-4">
+              <h2 className="text-lg font-semibold text-ink">
+                Distribución del Presupuesto por Categorías
+              </h2>
+            </div>
+            <p className="text-sm text-ink-2 mb-4">
+              Asigne el consumo del presupuesto por categorías (Total:{" "}
+              {totalPercentage.toFixed(1)}%)
+            </p>
+
+            <div className="space-y-3">
+              <div className="grid grid-cols-12 gap-2 text-xs font-semibold text-ink-2 pb-2 border-b">
+                <div className="col-span-4">Categoría</div>
+                <div className="col-span-3 text-center">%</div>
+                <div className="col-span-4 text-center">RD$</div>
+                <div className="col-span-1"></div>
+              </div>
+
+              {budgetCategories.map((category) => (
+                <div
+                  key={category.id}
+                  className="grid grid-cols-12 gap-2 items-center"
+                >
+                  <div className="col-span-4">
+                    <input
+                      type="text"
+                      value={category.name}
+                      onChange={(e) =>
+                        setBudgetCategories((prev) =>
+                          prev.map((cat) =>
+                            cat.id === category.id
+                              ? { ...cat, name: e.target.value }
+                              : cat,
+                          ),
+                        )
+                      }
+                      className="w-full px-3 py-2 border border-rule-strong rounded-lg text-sm focus:ring-2 focus:ring-ink focus:border-transparent"
+                    />
+                  </div>
+                  <div className="col-span-3">
+                    <input
+                      type="number"
+                      value={category.percentage || ""}
+                      onChange={(e) =>
+                        updateCategoryPercentage(
+                          category.id,
+                          parseFloat(e.target.value) || 0,
+                        )
+                      }
+                      placeholder="0"
+                      className="w-full px-3 py-2 border border-rule-strong rounded-lg text-sm text-center focus:ring-2 focus:ring-ink focus:border-transparent"
+                    />
+                  </div>
+                  <div className="col-span-4">
+                    <input
+                      type="number"
+                      value={category.amount || ""}
+                      onChange={(e) =>
+                        updateCategoryAmount(
+                          category.id,
+                          parseFloat(e.target.value) || 0,
+                        )
+                      }
+                      placeholder="0"
+                      className="w-full px-3 py-2 border border-rule-strong rounded-lg text-sm text-center focus:ring-2 focus:ring-ink focus:border-transparent"
+                    />
+                  </div>
+                  <div className="col-span-1 flex justify-center">
+                    <button
+                      onClick={() => removeCategory(category.id)}
+                      className="text-ink-3 hover:text-danger transition-colors"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+
+              <button
+                onClick={addCategory}
+                className="w-full py-2 border border-dashed border-rule-strong rounded-lg text-sm text-ink-2 hover:border-ink hover:text-ink transition-colors flex items-center justify-center gap-2"
+              >
+                <Plus className="w-4 h-4" />
+                Agregar Categoría
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="bg-paper border border-rule rounded-lg p-6">
           <h2 className="text-lg font-semibold text-ink mb-4">
@@ -652,6 +768,15 @@ const CreateProject = () => {
             className="w-full px-4 py-3 border border-rule-strong rounded-lg focus:ring-2 focus:ring-ink focus:border-transparent resize-none"
           />
         </div>
+
+        {errorForm && (
+          <p
+            role="alert"
+            className="rounded-lg border border-rule bg-danger-soft px-4 py-3 text-sm text-danger"
+          >
+            {errorForm}
+          </p>
+        )}
 
         <div className="flex justify-end gap-3 pt-4">
           <button
@@ -671,10 +796,25 @@ const CreateProject = () => {
         </div>
       </div>
 
+      <ProyectoCreadoModal
+        proyecto={creado}
+        onIr={() =>
+          router.push(
+            creado?.id !== undefined
+              ? `/admin/projects/${creado.id}`
+              : "/admin",
+          )
+        }
+        onCrearOtro={() => window.location.reload()}
+      />
+
       <AddBeneficiaryModal
         isOpen={isClientModalOpen}
         onClose={() => setIsClientModalOpen(false)}
-        onSuccess={fetchClients}
+        onSuccess={(nombre) => {
+          fetchClients();
+          if (nombre) setClient(nombre);
+        }}
       />
     </div>
   );

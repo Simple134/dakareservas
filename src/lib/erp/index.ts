@@ -3,6 +3,7 @@ export {
   createPendingRecord,
   getPendingRecords,
   payPendingRecord,
+  payPendingRecordsGroup,
   deletePendingRecord,
   archivePendingRecord,
   updatePendingRecord,

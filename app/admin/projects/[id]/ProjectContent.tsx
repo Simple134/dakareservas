@@ -31,6 +31,8 @@ import { leerAppDataTipo } from "@/src/lib/locales/fetch";
 import { TASA_USD_DOP, cobradoEnLocales } from "@/src/lib/locales/receivables";
 import { aPesos } from "@/src/lib/locales/moneda";
 import { Division, DivisionWithBalance, InvoiceItem } from "@/src/types/erp";
+import type { Presupuesto, CategoriaPresupuesto } from "@/src/types/presupuesto";
+import { avancePorPartida } from "@/src/lib/presupuesto/avance";
 import { PersonnelModule } from "@/src/components/project/PersonnelModule";
 import { LocalesSection } from "@/src/components/projects/LocalesSection";
 import { ClientesSection } from "@/src/components/projects/ClientesSection";
@@ -39,6 +41,7 @@ import { useErp } from "@/src/context/ErpContext";
 import { useAppDataRealtime } from "@/src/hooks/useAppDataRealtime";
 import { useCuentasLocales } from "@/src/hooks/useCuentasLocales";
 import { CuentasPorCobrarModule } from "@/src/components/project/CuentasPorCobrarModule";
+import { ETIQUETA_TIPO, tipoProyecto } from "@/src/lib/proyectos/tipo";
 import { CuentasPorPagarModule } from "@/src/components/project/CuentasPorPagarModule";
 
 /* Las secciones eran un desplegable dentro de una tarjeta titulada «Secciones
@@ -63,6 +66,9 @@ const SECTIONS = [
 ] as const;
 
 type SectionId = (typeof SECTIONS)[number]["id"];
+
+/* Pestañas de venta de locales: las obras por contrato no las tienen. */
+const SECCIONES_LOCALES: SectionId[] = ["clientes", "locales"];
 
 interface ProjectContentProps {
   initialDivision: DivisionWithBalance;
@@ -91,6 +97,20 @@ export function ProjectContent({
 
   // Sales invoices for BudgetModule progress
   const [salesInvoices, setSalesInvoices] = useState<InvoiceItem[]>([]);
+  const [purchaseInvoices, setPurchaseInvoices] = useState<InvoiceItem[]>([]);
+
+  // Facturado, cobrado y gastado por partida; lo consumen el presupuesto y las facturas.
+  const avancePartidas = useMemo(() => {
+    const guardadas = division?.metadata?.budgetCategories;
+    const categorias = Array.isArray(guardadas)
+      ? (guardadas as unknown as CategoriaPresupuesto[])
+      : [];
+    return avancePorPartida({
+      categorias,
+      ventas: salesInvoices,
+      compras: purchaseInvoices,
+    });
+  }, [division?.metadata?.budgetCategories, salesInvoices, purchaseInvoices]);
 
   const cobradoFacturas = useMemo(
     () =>
@@ -107,7 +127,18 @@ export function ProjectContent({
     enPesos: 0,
   });
   const [cobroTick, setCobroTick] = useState(0);
-  const uniqueId = (division?.metadata?.unique_id as string) || "";
+  const esLocales = tipoProyecto(division?.metadata) === "locales";
+  // Una obra no lee locales, reservas ni pagos aunque tenga `unique_id`.
+  const uniqueId = esLocales
+    ? (division?.metadata?.unique_id as string) || ""
+    : "";
+  const secciones = useMemo(
+    () =>
+      esLocales
+        ? SECTIONS
+        : SECTIONS.filter((s) => !SECCIONES_LOCALES.includes(s.id)),
+    [esLocales],
+  );
 
   // Se relee al cambiar de pestaña: un pago aprobado en Locales mueve el KPI.
   useEffect(() => {
@@ -184,30 +215,34 @@ export function ProjectContent({
     fetchExpenses();
   }, [selectedSection, division?.id]);
 
-  // Fetch sales invoices for BudgetModule progress bars
+  // Facturas de venta y de compra con sus líneas, para imputarlas a las partidas.
+  // Se relee al cambiar de pestaña: un pago registrado en Por cobrar mueve los KPI.
   useEffect(() => {
     if (!division?.id) return;
-    const fetchSalesInvoices = async () => {
+    const cargar = async (isSell: boolean): Promise<InvoiceItem[] | null> => {
       try {
         const params = new URLSearchParams({
           divisionId: String(division.id),
-          isSell: "true",
+          isSell: String(isSell),
           type: "INVOICE",
           ignoreDetailedData: "false",
-          elements: "100",
+          elements: "1000",
           page: "1",
         });
         const res = await fetch(`/api/erp/pendingRecord?${params.toString()}`);
-        if (res.ok) {
-          const data = await res.json();
-          setSalesInvoices(data.items || []);
-        }
+        if (!res.ok) return null;
+        const data = await res.json();
+        return data.items || [];
       } catch (error) {
-        console.error("Error fetching sales invoices for budget:", error);
+        console.error("Error fetching invoices for budget:", error);
+        return null;
       }
     };
-    fetchSalesInvoices();
-  }, [division?.id, financeRefreshKey]);
+    void Promise.all([cargar(true), cargar(false)]).then(([ventas, compras]) => {
+      if (ventas) setSalesInvoices(ventas);
+      if (compras) setPurchaseInvoices(compras);
+    });
+  }, [division?.id, financeRefreshKey, selectedSection]);
 
   // Estado unificado para manejar todos los documentos
   const [documentDialogState, setDocumentDialogState] = useState<{
@@ -272,7 +307,7 @@ export function ProjectContent({
             amount: number;
             percentage: number;
           }>) || [],
-        uniqueId: (division.metadata?.unique_id as string) || "",
+        uniqueId,
       }
     : null;
 
@@ -310,6 +345,9 @@ export function ProjectContent({
         }
         actions={
           <>
+            <Badge variant="default">
+              {ETIQUETA_TIPO[tipoProyecto(division?.metadata)]}
+            </Badge>
             <Badge variant={statusVariant(project.status)} dot>
               {getStatusText(project.status)}
             </Badge>
@@ -374,7 +412,7 @@ export function ProjectContent({
               icon: "Wallet",
               hint:
                 project.totalBudget > 0
-                  ? `${project.budgetCategories.length} partidas`
+                  ? `${project.budgetCategories.filter((c) => !c.id?.startsWith("pres-ind-")).length} partidas`
                   : "Sin presupuesto registrado",
             }}
           />
@@ -413,13 +451,15 @@ export function ProjectContent({
               title: "Pendiente de cobro",
               value: money(pendienteCobro),
               icon: "Receipt",
-              hint: "Facturas y locales vendidos con saldo por cobrar",
+              hint: esLocales
+                ? "Facturas y locales vendidos con saldo por cobrar"
+                : "Facturas de venta con saldo por cobrar",
             }}
           />
         </div>
 
         <TabsBar
-          tabs={SECTIONS}
+          tabs={secciones}
           value={selectedSection}
           onChange={(seccion) => {
             setLocalBuscado("");
@@ -436,7 +476,7 @@ export function ProjectContent({
               categories={project?.budgetCategories}
               totalBudget={project?.totalBudget}
               divisionData={division as Division}
-              salesInvoices={salesInvoices}
+              avance={avancePartidas}
               onUpdate={() => {
                 // Refresh division data after updating budget categories
                 const fetchDivision = async () => {
@@ -520,6 +560,8 @@ export function ProjectContent({
                 setLocalBuscado(String(localId));
                 setSelectedSection("locales");
               }}
+              budgetCategories={project?.budgetCategories}
+              onChanged={() => setFinanceRefreshKey((prev) => prev + 1)}
             />
           )}
 
@@ -527,6 +569,8 @@ export function ProjectContent({
             <CuentasPorPagarModule
               projectId={project?.id ?? 0}
               projectName={project?.name ?? ""}
+              budgetCategories={project?.budgetCategories}
+              onChanged={() => setFinanceRefreshKey((prev) => prev + 1)}
             />
           )}
 
@@ -590,6 +634,12 @@ export function ProjectContent({
             transactionType={documentDialogState.transactionType}
             projectId={projectId}
             budgetCategories={project?.budgetCategories}
+            presupuesto={
+              (division?.metadata?.presupuesto as unknown as
+                | Presupuesto
+                | undefined) ?? undefined
+            }
+            avance={avancePartidas}
             onCreateInvoice={async () => {
               // Budget categories are only added when a SALE quote is converted
               // to an invoice via ConvertModal → onConvertSaleToInvoice.

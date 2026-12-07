@@ -70,19 +70,27 @@ import type {
   PaymentRecord,
 } from "@/src/types/erp";
 import { useErp } from "@/src/context/ErpContext";
+import { partidaSecundaria } from "@/src/lib/facturas/descripcion";
 import { CreateInvoiceDialog } from "@/src/components/dashboard/CreateInvoice";
 import { EditInvoiceDialog } from "@/src/components/dashboard/EditInvoiceDialog";
 import { generateQuotePDF } from "@/lib/generateQuotePDF";
 import { generateInvoicePDF } from "@/lib/generateInvoicePDF";
 import { PayInvoiceModal } from "@/src/components/dashboard/PayInvoiceModal";
+import {
+  PayGroupModal,
+  type FacturaGrupo,
+} from "@/src/components/dashboard/PayGroupModal";
 import { ConvertModal } from "@/src/components/dashboard/ConvertModal";
 import { useAuth } from "@/src/context/AuthContext";
 import { supabase } from "@/src/lib/supabase/client";
 
 interface InvoiceDisplay {
   id: string;
+  beneficiaryId: number;
   invoiceNumber: string;
   projectName: string;
+  /** Partida de la factura, cuando difiere de la descripción. */
+  partida?: string;
   clientName?: string;
   supplierName?: string;
   date: string;
@@ -133,6 +141,32 @@ function AccionDoc({
     >
       {children}
     </button>
+  );
+}
+
+function CasillaSeleccion({
+  label,
+  checked,
+  indeterminate,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  indeterminate?: boolean;
+  onChange: (marcada: boolean) => void;
+}) {
+  return (
+    <input
+      type="checkbox"
+      aria-label={label}
+      checked={checked}
+      ref={(el) => {
+        if (el) el.indeterminate = Boolean(indeterminate);
+      }}
+      onChange={(e) => onChange(e.target.checked)}
+      onClick={(e) => e.stopPropagation()}
+      className="h-4 w-4 cursor-pointer rounded accent-[#A9780F] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold"
+    />
   );
 }
 
@@ -272,13 +306,15 @@ function mapErpToInvoice(
 
   return {
     id: String(erpInvoice.id),
+    beneficiaryId: erpInvoice.beneficiaryId,
     invoiceNumber: erpInvoice.taxId || `INV-${erpInvoice.id}`,
     hasNcf: Boolean(erpInvoice.taxId),
     projectName:
+      erpInvoice.description ||
       elementTitle ||
       division?.name ||
-      erpInvoice.description ||
       "Sin proyecto",
+    partida: partidaSecundaria(erpInvoice.description, elementTitle),
     clientName: erpInvoice.isSell ? beneficiaryName : undefined,
     supplierName: !erpInvoice.isSell ? beneficiaryName : undefined,
     date: erpInvoice.date
@@ -409,6 +445,19 @@ export default function InvoicesPage() {
     invoice: null,
   });
 
+  const [seleccion, setSeleccion] = useState<{
+    clave: string;
+    items: InvoiceDisplay[];
+  }>({ clave: "", items: [] });
+  const [cargandoTodas, setCargandoTodas] = useState(false);
+  const [errorTodas, setErrorTodas] = useState<string | null>(null);
+  // Copia de la selección al abrir: refrescar la lista no debe cerrar el modal.
+  const [grupo, setGrupo] = useState<{
+    type: "sale" | "purchase";
+    beneficiaryName: string;
+    currency?: string;
+    invoices: FacturaGrupo[];
+  } | null>(null);
   const [payModalState, setPayModalState] = useState<{
     isOpen: boolean;
     invoice: InvoiceDisplay | null;
@@ -476,10 +525,13 @@ export default function InvoicesPage() {
     const fetchInvoices = async () => {
       setIsLoadingInvoices(true);
       try {
+        // Facturas: todo lo no saldado, también las vencidas (PAST_DUE); el
+        // Historial muestra las COMPLETED.
         const params = new URLSearchParams({
           search: "",
           ignoreDetailedData: "false",
-          state: "PENDING",
+          state: activeTab === "INVOICE" ? "COMPLETED" : "PENDING",
+          ...(activeTab === "INVOICE" && { stateMethod: "!=" }),
           amount: "0",
           type: activeTab,
           isSell: isSellFilter === "all" ? "" : isSellFilter,
@@ -633,6 +685,8 @@ export default function InvoicesPage() {
     const matchesSearch =
       invoice.invoiceNumber.toLowerCase().includes(searchTerm.toLowerCase()) ||
       invoice.projectName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (invoice.partida?.toLowerCase().includes(searchTerm.toLowerCase()) ??
+        false) ||
       (invoice.clientName?.toLowerCase().includes(searchTerm.toLowerCase()) ??
         false) ||
       (invoice.supplierName?.toLowerCase().includes(searchTerm.toLowerCase()) ??
@@ -685,6 +739,101 @@ export default function InvoicesPage() {
   const totalPurchasesToPay = correctedToPay;
   const pendingRecordsCount =
     resume.toChargeRecordsCount + resume.toPayRecordsCount;
+
+  // La selección sobrevive al cambio de página, pero cualquier cambio de pestaña,
+  // filtro, búsqueda o recarga la descarta.
+  const claveVista = JSON.stringify([
+    activeTab,
+    isSellFilter,
+    showWithImages,
+    searchTerm,
+    selectedType,
+    selectedDocumentType,
+    selectedStatuses,
+    refreshKey,
+  ]);
+  const puedeSeleccionar = (inv: InvoiceDisplay) =>
+    activeTab === "INVOICE" &&
+    inv.documentType === "INVOICE" &&
+    inv.dueToPay > 0;
+  const elegibles = filteredInvoices.filter(puedeSeleccionar);
+  const seleccionadas =
+    seleccion.clave === claveVista ? seleccion.items : [];
+  const idsSeleccionados = new Set(seleccionadas.map((i) => i.id));
+  const enOtrasPaginas = seleccionadas.filter(
+    (i) => !invoices.some((x) => x.id === i.id),
+  ).length;
+  const fijarSeleccion = (items: InvoiceDisplay[]) => {
+    setErrorTodas(null);
+    setSeleccion({ clave: claveVista, items });
+  };
+  const alternarFactura = (inv: InvoiceDisplay, marcada: boolean) =>
+    fijarSeleccion(
+      marcada
+        ? [...seleccionadas, inv]
+        : seleccionadas.filter((x) => x.id !== inv.id),
+    );
+  const alternarPagina = (marcada: boolean) => {
+    const enPagina = new Set(elegibles.map((i) => i.id));
+    fijarSeleccion(
+      marcada
+        ? [...seleccionadas, ...elegibles.filter((i) => !idsSeleccionados.has(i.id))]
+        : seleccionadas.filter((i) => !enPagina.has(i.id)),
+    );
+  };
+  const mismoGrupo = (a: InvoiceDisplay, b: InvoiceDisplay) =>
+    a.beneficiaryId === b.beneficiaryId &&
+    a.type === b.type &&
+    (a.currency ?? "DOP") === (b.currency ?? "DOP");
+  const primera = seleccionadas[0];
+  const motivoBloqueo = !primera
+    ? null
+    : seleccionadas.some((i) => i.beneficiaryId !== primera.beneficiaryId)
+      ? "Mezcla clientes o proveedores distintos"
+      : seleccionadas.some((i) => i.type !== primera.type)
+        ? "Mezcla ventas y compras"
+        : seleccionadas.some((i) => !mismoGrupo(i, primera))
+          ? "Mezcla monedas distintas"
+          : seleccionadas.length < 2
+            ? "Selecciona al menos dos facturas"
+            : null;
+  const totalSeleccion = seleccionadas.reduce((s, i) => s + i.dueToPay, 0);
+  // Trae del servidor todas las facturas con saldo del beneficiario, no solo las de la página.
+  const seleccionarTodasDe = async (ref: InvoiceDisplay) => {
+    const clave = claveVista;
+    setCargandoTodas(true);
+    setErrorTodas(null);
+    try {
+      const params = new URLSearchParams({
+        search: "",
+        ignoreDetailedData: "false",
+        type: "INVOICE",
+        beneficiaryId: String(ref.beneficiaryId),
+        elements: "500",
+        page: "1",
+      });
+      const response = await fetch(`/api/erp/pendingRecord?${params}`);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data: InvoicesResponse = await response.json();
+      const todas = (data.items || [])
+        .map((item) =>
+          mapErpToInvoice(item, beneficiariesMap, divisions, beneficiaryIsrMap),
+        )
+        .filter(
+          (i) =>
+            i.dueToPay > 0 &&
+            i.documentType === "INVOICE" &&
+            mismoGrupo(i, ref),
+        );
+      // Si la vista cambió mientras cargaba, la clave ya no coincide y se descarta.
+      setSeleccion({ clave, items: todas });
+    } catch (error) {
+      console.error("Error al cargar las facturas del beneficiario:", error);
+      setErrorTodas("No se pudieron cargar las facturas del beneficiario.");
+    } finally {
+      setCargandoTodas(false);
+    }
+  };
 
   /* Los estados pasan de pares de clases sueltas a las variantes del sistema:
    * la misma escala que usan el dashboard y la ficha de proyecto, para que
@@ -1406,13 +1555,25 @@ export default function InvoicesPage() {
                 return (
                   <li key={invoice.id} className="px-4 py-3">
                     <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
+                      {puedeSeleccionar(invoice) && (
+                        <CasillaSeleccion
+                          label={`Seleccionar factura ${invoice.invoiceNumber}`}
+                          checked={idsSeleccionados.has(invoice.id)}
+                          onChange={(m) => alternarFactura(invoice, m)}
+                        />
+                      )}
+                      <div className="min-w-0 flex-1">
                         <p className="tabular truncate text-[0.8125rem] font-medium text-ink">
                           {invoice.invoiceNumber}
                         </p>
                         <p className="truncate text-[0.75rem] text-ink-3">
                           {invoice.projectName}
                         </p>
+                        {invoice.partida && (
+                          <p className="truncate text-[0.75rem] text-ink-3">
+                            {invoice.partida}
+                          </p>
+                        )}
                       </div>
                       <Badge variant={typeBadge.variant}>
                         {typeBadge.label}
@@ -1466,6 +1627,22 @@ export default function InvoicesPage() {
             <Table>
               <TableHeader>
                 <TableRow>
+                  {activeTab === "INVOICE" && (
+                    <TableHead className="w-10">
+                      <CasillaSeleccion
+                        label="Seleccionar todas las facturas con saldo"
+                        checked={
+                          elegibles.length > 0 &&
+                          elegibles.every((i) => idsSeleccionados.has(i.id))
+                        }
+                        indeterminate={
+                          elegibles.some((i) => idsSeleccionados.has(i.id)) &&
+                          !elegibles.every((i) => idsSeleccionados.has(i.id))
+                        }
+                        onChange={alternarPagina}
+                      />
+                    </TableHead>
+                  )}
                   <TableHead>Número</TableHead>
                   <TableHead>Tipo</TableHead>
                   <TableHead>Proyecto</TableHead>
@@ -1481,7 +1658,9 @@ export default function InvoicesPage() {
                 {(activeTab === "HISTORY" ? isLoadingHistory : isLoading) ? (
                   Array.from({ length: 5 }).map((_, idx) => (
                     <TableRow key={idx} aria-busy>
-                      {Array.from({ length: 9 }).map((__, j) => (
+                      {Array.from({
+                        length: activeTab === "INVOICE" ? 10 : 9,
+                      }).map((__, j) => (
                         <TableCell key={j}>
                           <div className="h-3 w-full animate-pulse rounded bg-paper-3" />
                         </TableCell>
@@ -1492,7 +1671,7 @@ export default function InvoicesPage() {
                     ? historyInvoices
                     : filteredInvoices
                   ).length === 0 ? (
-                  <TableEmpty colSpan={9}>
+                  <TableEmpty colSpan={activeTab === "INVOICE" ? 10 : 9}>
                     No se encontraron documentos con estos filtros.
                   </TableEmpty>
                 ) : (
@@ -1503,7 +1682,25 @@ export default function InvoicesPage() {
                     const statusBadge = getStatusBadge(invoice.status);
                     const typeBadge = getTypeBadge(invoice.type);
                     return (
-                      <TableRow key={invoice.id}>
+                      <TableRow
+                        key={invoice.id}
+                        data-state={
+                          idsSeleccionados.has(invoice.id)
+                            ? "selected"
+                            : undefined
+                        }
+                      >
+                        {activeTab === "INVOICE" && (
+                          <TableCell className="w-10">
+                            {puedeSeleccionar(invoice) && (
+                              <CasillaSeleccion
+                                label={`Seleccionar factura ${invoice.invoiceNumber}`}
+                                checked={idsSeleccionados.has(invoice.id)}
+                                onChange={(m) => alternarFactura(invoice, m)}
+                              />
+                            )}
+                          </TableCell>
+                        )}
                         <TableCell className="tabular text-[0.8125rem] font-medium text-ink">
                           {invoice.invoiceNumber}
                         </TableCell>
@@ -1514,6 +1711,11 @@ export default function InvoicesPage() {
                         </TableCell>
                         <TableCell className="max-w-48 truncate text-[0.8125rem] text-ink-2">
                           {invoice.projectName}
+                          {invoice.partida && (
+                            <span className="block truncate text-[0.75rem] text-ink-3">
+                              {invoice.partida}
+                            </span>
+                          )}
                         </TableCell>
                         <TableCell className="max-w-48 truncate text-[0.8125rem] text-ink-2">
                           {invoice.clientName || invoice.supplierName}
@@ -1588,6 +1790,81 @@ export default function InvoicesPage() {
             />
           )}
         </section>
+
+        {seleccionadas.length > 0 && (
+          <div
+            role="region"
+            aria-label="Selección de facturas"
+            className="sticky bottom-4 z-20 flex flex-wrap items-center gap-3 rounded-[12px] border border-rule-strong bg-paper px-4 py-3 shadow-lg"
+          >
+            <p className="tabular text-[0.8125rem] text-ink">
+              {fmtCount(seleccionadas.length)}{" "}
+              {seleccionadas.length === 1 ? "factura" : "facturas"} ·{" "}
+              <span className="font-semibold">
+                {money(totalSeleccion)} pendiente
+              </span>
+              {enOtrasPaginas > 0 && ` · ${fmtCount(enOtrasPaginas)} en otras páginas`}
+            </p>
+            {errorTodas && (
+              <p role="alert" className="text-[0.75rem] text-danger">
+                {errorTodas}
+              </p>
+            )}
+            {motivoBloqueo && (
+              <p role="status" className="text-[0.75rem] text-danger">
+                {motivoBloqueo}
+              </p>
+            )}
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              {primera && (
+                <Button
+                  variant="outline"
+                  disabled={cargandoTodas}
+                  onClick={() => seleccionarTodasDe(primera)}
+                >
+                  {cargandoTodas
+                    ? "Cargando…"
+                    : `Seleccionar todas de ${primera.clientName ?? primera.supplierName}`}
+                </Button>
+              )}
+              <Button variant="outline" onClick={() => fijarSeleccion([])}>
+                Limpiar
+              </Button>
+              <Button
+                disabled={Boolean(motivoBloqueo)}
+                onClick={() =>
+                  setGrupo({
+                    type: primera.type as "sale" | "purchase",
+                    beneficiaryName: (primera.clientName ??
+                      primera.supplierName) as string,
+                    currency: primera.currency,
+                    invoices: seleccionadas.map((i) => ({
+                      id: Number(i.id),
+                      invoiceNumber: i.invoiceNumber,
+                      date: i.date,
+                      dueToPay: i.dueToPay,
+                    })),
+                  })
+                }
+              >
+                Pagar en grupo
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {grupo && (
+          <PayGroupModal
+            isOpen
+            onClose={() => setGrupo(null)}
+            {...grupo}
+            onSuccess={() => {
+              setGrupo(null);
+              setRefreshKey((prev) => prev + 1);
+            }}
+            onPartial={() => setRefreshKey((prev) => prev + 1)}
+          />
+        )}
 
         <CreateInvoiceDialog
           isOpen={createDialogState.isOpen}

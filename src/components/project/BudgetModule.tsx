@@ -1,7 +1,7 @@
 "use client";
 
-import { Division, InvoiceItem } from "@/src/types/erp";
-import { Plus, X, Save } from "lucide-react";
+import { Division } from "@/src/types/erp";
+import { Plus, X, Save, Upload } from "lucide-react";
 import { useState, useCallback, useRef, useMemo } from "react";
 
 interface BudgetCategory {
@@ -23,6 +23,13 @@ import {
   TableHeader,
   TableRow,
 } from "@/src/components/ui/table";
+import { BudgetPresupuesto } from "@/src/components/project/BudgetPresupuesto";
+import {
+  categoriasDesdePresupuesto,
+  calcularPresupuesto,
+} from "@/src/lib/presupuesto/calculo";
+import type { Avance } from "@/src/lib/presupuesto/avance";
+import { importarPresupuesto } from "@/src/lib/presupuesto/client";
 import { money } from "@/src/lib/format";
 import { cn } from "@/src/lib/utils";
 
@@ -32,7 +39,7 @@ interface BudgetModuleProps {
   categories?: BudgetCategory[];
   totalBudget?: number;
   divisionData?: Division;
-  salesInvoices?: InvoiceItem[];
+  avance?: Avance;
   onUpdate?: () => void;
 }
 
@@ -43,14 +50,35 @@ function generateUniqueId(): string {
   return `cat_${Date.now()}_${idCounter}`;
 }
 
-export function BudgetModule({
+export function BudgetModule(props: BudgetModuleProps) {
+  // La vista por categorías indexa por nombre; el avance viene por id.
+  const ejecutado = useMemo(() => {
+    const porNombre: Record<string, number> = {};
+    for (const c of props.categories ?? [])
+      porNombre[c.name] = props.avance?.porCategoria[c.id]?.cobrado ?? 0;
+    return porNombre;
+  }, [props.categories, props.avance]);
+  if (props.divisionData?.metadata?.presupuesto) {
+    return (
+      <BudgetPresupuesto
+        divisionId={props.divisionId}
+        divisionData={props.divisionData}
+        avance={props.avance}
+        onUpdate={props.onUpdate}
+      />
+    );
+  }
+  return <BudgetPorCategorias {...props} executedByCategory={ejecutado} />;
+}
+
+function BudgetPorCategorias({
   divisionId,
   categories = [],
   totalBudget = 0,
   divisionData,
-  salesInvoices = [],
   onUpdate,
-}: BudgetModuleProps) {
+  executedByCategory,
+}: BudgetModuleProps & { executedByCategory: Record<string, number> }) {
   // Sanitize categories to ensure all fields have valid defaults
   const sanitizeCategories = useCallback(
     (cats: BudgetCategory[]): BudgetCategory[] =>
@@ -221,6 +249,41 @@ export function BudgetModule({
     }
   };
 
+  const archivoRef = useRef<HTMLInputElement>(null);
+
+  const importarDesdeArchivo = async (file: File) => {
+    setError(null);
+    try {
+      const r = await importarPresupuesto(file);
+      const ok = window.confirm(
+        "Esto reemplaza las partidas actuales por las del archivo. Las facturas ya imputadas a las partidas anteriores dejarán de enlazarse. ¿Continuar?",
+      );
+      if (!ok) return;
+      const calculo = calcularPresupuesto(r.presupuesto);
+      const response = await fetch("/api/erp/divisions", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: divisionId,
+          metadata: {
+            ...divisionData?.metadata,
+            presupuesto: r.presupuesto,
+            budget: calculo.total,
+            budgetCategories: categoriasDesdePresupuesto(
+              r.presupuesto,
+              calculo,
+            ),
+            budgetFileName: file.name,
+          },
+        }),
+      });
+      if (!response.ok) throw new Error("Error al importar el presupuesto");
+      onUpdate?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Error desconocido");
+    }
+  };
+
   const cancelEditing = useCallback(() => {
     setBudgetCategories(sanitizeCategories(initialCategoriesRef.current));
     setIsEditing(false);
@@ -231,18 +294,6 @@ export function BudgetModule({
     (sum, cat) => sum + (Number.isFinite(cat.percentage) ? cat.percentage : 0),
     0,
   );
-
-  // Sum paid amounts from sales invoices grouped by category (elements[0].comment)
-  const executedByCategory = useMemo(() => {
-    const map: Record<string, number> = {};
-    for (const invoice of salesInvoices) {
-      const category = invoice.elements?.[0]?.comment;
-      if (category) {
-        map[category] = (map[category] || 0) + (invoice.paid || 0);
-      }
-    }
-    return map;
-  }, [salesInvoices]);
 
   // Map categories to budget items format for display
   const budgetItems = budgetCategories.map((cat) => ({
@@ -329,10 +380,31 @@ export function BudgetModule({
               </Button>
             </>
           ) : (
-            <Button size="sm" onClick={addCategory}>
-              <Plus className="mr-1.5 h-3.5 w-3.5" strokeWidth={2} />
-              Añadir partida
-            </Button>
+            <>
+              <input
+                ref={archivoRef}
+                type="file"
+                accept=".xlsx,.xls,.csv,.txt"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (file) void importarDesdeArchivo(file);
+                }}
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => archivoRef.current?.click()}
+              >
+                <Upload className="mr-1.5 h-3.5 w-3.5" />
+                Importar presupuesto
+              </Button>
+              <Button size="sm" onClick={addCategory}>
+                <Plus className="mr-1.5 h-3.5 w-3.5" strokeWidth={2} />
+                Añadir partida
+              </Button>
+            </>
           )}
         </div>
       </header>

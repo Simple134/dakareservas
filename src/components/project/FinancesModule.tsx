@@ -68,6 +68,7 @@ import type {
   // Division,
 } from "@/src/types/erp";
 // import { useErp } from "@/src/context/ErpContext";
+import { partidaSecundaria } from "@/src/lib/facturas/descripcion";
 import { CreateInvoiceDialog } from "@/src/components/dashboard/CreateInvoice";
 import { EditInvoiceDialog } from "@/src/components/dashboard/EditInvoiceDialog";
 import { ConvertModal } from "@/src/components/dashboard/ConvertModal";
@@ -125,6 +126,8 @@ interface InvoiceDisplay {
   id: string;
   invoiceNumber: string;
   projectName: string;
+  /** Partida de la factura, cuando difiere de la descripción. */
+  partida?: string;
   clientName?: string;
   supplierName?: string;
   date: string;
@@ -292,7 +295,8 @@ function mapErpToInvoice(
   return {
     id: String(erpInvoice.id),
     invoiceNumber: erpInvoice.taxId || `INV-${erpInvoice.id}`,
-    projectName: elementTitle || erpInvoice.description || "Sin descripción",
+    projectName: erpInvoice.description || elementTitle || "Sin descripción",
+    partida: partidaSecundaria(erpInvoice.description, elementTitle),
     clientName: erpInvoice.isSell ? beneficiaryName : undefined,
     supplierName: !erpInvoice.isSell ? beneficiaryName : undefined,
     date: erpInvoice.date
@@ -617,7 +621,9 @@ export function FinancesModule({
   const filteredInvoices = invoices.filter((invoice) => {
     const matchesSearch =
       invoice.invoiceNumber.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      invoice.projectName.toLowerCase().includes(searchTerm.toLowerCase());
+      invoice.projectName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (invoice.partida?.toLowerCase().includes(searchTerm.toLowerCase()) ??
+        false);
     // (invoice.clientName?.toLowerCase().includes(searchTerm.toLowerCase()) ?? false) ||
     // (invoice.supplierName?.toLowerCase().includes(searchTerm.toLowerCase()) ?? false);
 
@@ -1330,6 +1336,11 @@ export function FinancesModule({
                         <p className="truncate text-[0.75rem] text-ink-3">
                           {invoice.projectName}
                         </p>
+                        {invoice.partida && (
+                          <p className="truncate text-[0.75rem] text-ink-3">
+                            {invoice.partida}
+                          </p>
+                        )}
                       </div>
                       <Badge
                         variant={invoice.type === "sale" ? "success" : "info"}
@@ -1422,6 +1433,11 @@ export function FinancesModule({
                       </TableCell>
                       <TableCell className="max-w-56 truncate text-[0.8125rem] text-ink-2">
                         {invoice.projectName}
+                        {invoice.partida && (
+                          <span className="block truncate text-[0.75rem] text-ink-3">
+                            {invoice.partida}
+                          </span>
+                        )}
                       </TableCell>
                       <TableCell>
                         <Badge

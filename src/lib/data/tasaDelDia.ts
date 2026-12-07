@@ -1,6 +1,6 @@
-import { inflateRawSync } from "node:zlib";
 import { TASA_USD_DOP } from "@/src/lib/locales/moneda";
 import type { TasaDelDia } from "@/src/types/accounting";
+import { leerZip } from "@/src/lib/xlsx";
 
 const URL_BCRD =
   "https://cdn.bancentral.gov.do/documents/estadisticas/mercado-cambiario/documents/TASA_DOLAR_REFERENCIA_MC.xlsx";
@@ -20,44 +20,6 @@ const MESES = [
   "Nov",
   "Dic",
 ];
-
-/** Lee los archivos de un zip usando el central directory (los tamaños del local header pueden venir en 0). */
-function leerZip(buf: Buffer, nombres: string[]): Map<string, string> {
-  let eocd = -1;
-  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) {
-    if (buf.readUInt32LE(i) === 0x06054b50) {
-      eocd = i;
-      break;
-    }
-  }
-  if (eocd < 0) throw new Error("zip sin End Of Central Directory");
-  const total = buf.readUInt16LE(eocd + 10);
-  let pos = buf.readUInt32LE(eocd + 16);
-  const out = new Map<string, string>();
-  for (let n = 0; n < total; n++) {
-    if (buf.readUInt32LE(pos) !== 0x02014b50)
-      throw new Error("central directory corrupto");
-    const metodo = buf.readUInt16LE(pos + 10);
-    const comprimido = buf.readUInt32LE(pos + 20);
-    const largoNombre = buf.readUInt16LE(pos + 28);
-    const largoExtra = buf.readUInt16LE(pos + 30);
-    const largoComentario = buf.readUInt16LE(pos + 32);
-    const offsetLocal = buf.readUInt32LE(pos + 42);
-    const nombre = buf.toString("utf8", pos + 46, pos + 46 + largoNombre);
-    pos += 46 + largoNombre + largoExtra + largoComentario;
-    if (!nombres.includes(nombre)) continue;
-    const inicio =
-      offsetLocal +
-      30 +
-      buf.readUInt16LE(offsetLocal + 26) +
-      buf.readUInt16LE(offsetLocal + 28);
-    const datos = buf.subarray(inicio, inicio + comprimido);
-    if (metodo !== 0 && metodo !== 8)
-      throw new Error(`método de compresión ${metodo} no soportado`);
-    out.set(nombre, (metodo === 8 ? inflateRawSync(datos) : datos).toString("utf8"));
-  }
-  return out;
-}
 
 const atributos = (s: string): Record<string, string> => {
   const r: Record<string, string> = {};

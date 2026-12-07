@@ -27,6 +27,8 @@ import type {
   CreateBeneficiaryBody,
   BeneficiaryContactResponse,
   PayPendingRecordBody,
+  PayGroupBody,
+  PayGroupResult,
   CreateResourceBody,
   GetResourcesQuery,
   V2GetResourcesResponse,
@@ -51,6 +53,10 @@ export const createPendingRecord = (
 export const payPendingRecord = (
   data: PayPendingRecordBody,
 ): Promise<PayPendingRecordBody> => records.payPendingRecord(data);
+
+export const payPendingRecordsGroup = (
+  data: PayGroupBody,
+): Promise<PayGroupResult> => records.payPendingRecordsGroup(data);
 
 export const getPendingRecords = (
   params: Record<string, unknown> = {},

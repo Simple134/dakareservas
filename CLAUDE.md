@@ -103,6 +103,23 @@ components read it, never recompute. Routes: `/api/erp/paymentPlans` (answers `i
 the table). A daily Vercel cron (`vercel.json`) calls `/api/cron/atrasos`, which emails the client once
 per oldest-overdue quota (`?dryRun=1` lists without sending).
 
+Group payment (Facturas tab): `payPendingRecordsGroup` (`src/lib/data/records.ts`, route
+`/api/erp/pendingRecord/payGroup`) validates everything first (same beneficiary, isSell and
+currency, balance > 0), splits the amount oldest-first with `src/lib/pagos/repartir.ts`, then calls
+`pay_pending_record` once per invoice with a shared `metadata.groupPaymentId`. Not atomic: on a
+mid-way failure it stops and returns which invoices were paid (HTTP 207). One journal sync at the end.
+
+Project budget by line items: `divisions.metadata.presupuesto` (zones → partidas, indirect costs
+with % and base) is the source; `budget` and `budgetCategories` (`pres-*` ids, name
+`"P01 · Descripción"`) are derived from it by `src/lib/presupuesto/calculo.ts` on every save.
+Categories without the `pres-` prefix are extras kept and added to `budget`. Import xlsx/csv via
+`/api/erp/budget/parse` (`src/lib/presupuesto/parsear.ts`, `src/lib/xlsx.ts`). Check:
+`npx tsx scripts/presupuesto-check.ts`.
+Invoice lines link to a partida through `pending_record_elements.comment`;
+`src/lib/presupuesto/avance.ts` resolves it (`resolverPartida`: exact name, code, description,
+indirect) and computes facturado / cobrado / gastado per partida (`avancePorPartida`, sales and
+purchases, net of tax, DOP). Check: `npx tsx scripts/avance-check.ts`.
+
 Verification scripts in `scripts/etl/`: `reconcile.mjs` (totals and states against the
 migrated source), `smoke.mjs` (functional writes, creates and cleans up after itself).
 

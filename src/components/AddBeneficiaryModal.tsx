@@ -8,7 +8,8 @@ import { CreateBeneficiaryBody } from "@/src/types/erp";
 interface AddBeneficiaryModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSuccess?: () => void;
+  /** En un alta recibe el nombre del beneficiario creado. */
+  onSuccess?: (nombreCreado?: string) => void;
   beneficiaryData?: CreateBeneficiaryBody & { id?: number };
   beneficiaryId?: number;
   isrTaxRetention?: string;
@@ -262,7 +263,7 @@ export default function AddBeneficiaryModal({
       }
 
       reset();
-      onSuccess?.();
+      onSuccess?.(isEditMode ? undefined : data.name);
       onClose();
     } catch (err: unknown) {
       setError(

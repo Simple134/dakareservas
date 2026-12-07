@@ -1,16 +1,23 @@
 "use client";
 
-import { CuentaCorrienteModule } from "./CuentaCorrienteModule";
+import {
+  CuentaCorrienteModule,
+  type CuentaCorrienteModuleProps,
+} from "./CuentaCorrienteModule";
 import { generateCuentasPorPagarPDF } from "@/lib/generateCuentasPorPagarPDF";
 
 interface CuentasPorPagarModuleProps {
   projectId: string | number;
   projectName?: string;
+  budgetCategories?: CuentaCorrienteModuleProps["budgetCategories"];
+  onChanged?: () => void;
 }
 
 export function CuentasPorPagarModule({
   projectId,
   projectName,
+  budgetCategories,
+  onChanged,
 }: CuentasPorPagarModuleProps) {
   return (
     <CuentaCorrienteModule
@@ -25,6 +32,8 @@ export function CuentasPorPagarModule({
         tabla: "Detalle de cuenta por pagar",
       }}
       onDownloadPDF={generateCuentasPorPagarPDF}
+      budgetCategories={budgetCategories}
+      onChanged={onChanged}
     />
   );
 }

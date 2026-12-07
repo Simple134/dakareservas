@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Download, Loader2 } from "lucide-react";
 import { InvoiceItem } from "@/src/types/erp";
 import { KPICard } from "@/src/components/dashboard/KPICard";
 import { Button } from "@/src/components/ui/button";
+import { EditInvoiceDialog } from "@/src/components/dashboard/EditInvoiceDialog";
 import { SearchInput } from "@/src/components/ui/search-input";
 import { Pagination } from "@/src/components/ui/pagination";
 import {
@@ -17,6 +18,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/src/components/ui/table";
+import { partidaSecundaria } from "@/src/lib/facturas/descripcion";
 import { money, moneyIn, percent } from "@/src/lib/format";
 import { TASA_USD_DOP, type Moneda } from "@/src/lib/locales/receivables";
 import { cn } from "@/src/lib/utils";
@@ -39,7 +41,7 @@ export interface CuentaRow {
   /** ISO. `null` en un local vendido sin reserva registrada. */
   fecha: string | null;
   descripcion: string;
-  /** Segunda línea de la descripción: el cliente de un local. */
+  /** Segunda línea de la descripción: el cliente de un local o la partida de una factura. */
   detalle?: string;
   /** Las facturas están en DOP; un local puede venderse en USD. */
   moneda?: Moneda;
@@ -52,6 +54,8 @@ export interface CuentaRow {
   /** Lo aplicado ya en pesos, pago por pago; solo lo traen los locales. */
   aplicadoDOP?: number;
   balancePendiente: number;
+  /** La factura original, para editarla; los locales no la traen. */
+  factura?: InvoiceItem;
   /** Solo los locales con cuenta lo traen; viene de `CuentaLocal.atraso`. */
   estadoPlan?: "alDia" | "atraso" | "sinPlan";
   diasAtraso?: number;
@@ -68,18 +72,20 @@ export interface CuentaTotals {
 const ITEMS_PER_PAGE = 10;
 
 function mapRow(item: InvoiceItem): CuentaRow {
+  const comment = item.elements?.[0]?.comment;
   return {
     id: String(item.id),
     // Se guarda el ISO aparte para poder ordenar: la versión anterior ordenaba
     // por la fecha ya formateada («2/8/2026»), que como texto no ordena.
     fecha: item.date,
-    descripcion:
-      item.elements?.[0]?.comment || item.description || "Sin descripción",
+    descripcion: item.description || comment || "Sin descripción",
+    detalle: partidaSecundaria(item.description, comment),
     itbis: item.taxes || 0,
     isrRetenido: item.isrTaxRetention || 0,
     montoTotal: item.amount,
     montoAplicado: item.payments?.reduce((sum, p) => sum + p.amount, 0) ?? 0,
     balancePendiente: item.dueToPay || 0,
+    factura: item,
   };
 }
 
@@ -129,7 +135,7 @@ const sumar = (filas: CuentaRow[], convertir: boolean): Sumas => {
   return t;
 };
 
-interface CuentaCorrienteModuleProps {
+export interface CuentaCorrienteModuleProps {
   projectId: string | number;
   projectName?: string;
   /** true = ventas (por cobrar) · false = compras (por pagar). */
@@ -157,6 +163,10 @@ interface CuentaCorrienteModuleProps {
   extraEstado?: "cargando" | "listo" | "error";
   onRetryExtra?: () => void;
   onVerLocal?: (localId: number) => void;
+  /** Para las partidas del diálogo de edición. */
+  budgetCategories?: { id: string; name: string; amount: number; percentage: number }[];
+  /** Se llama tras guardar una factura, para que la página refresque sus KPI. */
+  onChanged?: () => void;
 }
 
 export function CuentaCorrienteModule({
@@ -169,6 +179,8 @@ export function CuentaCorrienteModule({
   extraEstado = "listo",
   onRetryExtra,
   onVerLocal,
+  budgetCategories,
+  onChanged,
 }: CuentaCorrienteModuleProps) {
   const [facturas, setFacturas] = useState<CuentaRow[]>([]);
   const [cargandoFacturas, setCargandoFacturas] = useState(true);
@@ -176,6 +188,36 @@ export function CuentaCorrienteModule({
   const [currentPage, setCurrentPage] = useState(1);
   const [searchQuery, setSearchQuery] = useState("");
   const [soloAtraso, setSoloAtraso] = useState(false);
+  const [recarga, setRecarga] = useState(0);
+  const [editando, setEditando] = useState<InvoiceItem | null>(null);
+  const [abriendoId, setAbriendoId] = useState<string | null>(null);
+
+  // La lista trae las líneas, pero sin `comment` (la partida) no sirven para
+  // editar: en ese caso se pide el detalle, como hace Facturación.
+  const editar = useCallback(async (row: CuentaRow) => {
+    if (!row.factura) return;
+    setAbriendoId(row.id);
+    try {
+      let factura = row.factura;
+      if (
+        !factura.elements?.length ||
+        factura.elements[0].comment === undefined
+      ) {
+        const res = await fetch(`/api/erp/pendingRecord/${factura.id}`);
+        if (res.ok) factura = await res.json();
+      }
+      setEditando(factura);
+    } catch (error) {
+      console.error("Error al abrir la factura:", error);
+    } finally {
+      setAbriendoId(null);
+    }
+  }, []);
+
+  const alActualizar = () => {
+    setRecarga((n) => n + 1);
+    onChanged?.();
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -208,7 +250,7 @@ export function CuentaCorrienteModule({
     })();
 
     return () => controller.abort();
-  }, [projectId, isSell]);
+  }, [projectId, isSell, recarga]);
 
   const isLoading = cargandoFacturas || extraEstado === "cargando";
 
@@ -258,7 +300,7 @@ export function CuentaCorrienteModule({
   const desglose = (campo: (typeof CAMPOS)[number]) =>
     porMoneda.map((g) => moneyIn(g.sumas[campo], g.moneda)).join(" + ");
 
-  const columnas = 7 + (onVerLocal ? 1 : 0) + (conEstado ? 1 : 0);
+  const columnas = 8 + (conEstado ? 1 : 0);
 
   const totalPages = Math.max(
     1,
@@ -455,11 +497,9 @@ export function CuentaCorrienteModule({
                   <TableHead numeric>{labels.aplicado}</TableHead>
                   <TableHead numeric>Balance</TableHead>
                   {conEstado && <TableHead>Estado</TableHead>}
-                  {onVerLocal && (
-                    <TableHead>
-                      <span className="sr-only">Acciones</span>
-                    </TableHead>
-                  )}
+                  <TableHead>
+                    <span className="sr-only">Acciones</span>
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -477,7 +517,9 @@ export function CuentaCorrienteModule({
                     return (
                       <TableRow
                         key={row.id}
+                        onClick={row.factura ? () => editar(row) : undefined}
                         className={cn(
+                          row.factura && "cursor-pointer",
                           row.estadoPlan === "atraso" &&
                             "border-l-2 border-l-red-600 bg-red-50",
                         )}
@@ -488,7 +530,7 @@ export function CuentaCorrienteModule({
                         <TableCell className="text-[0.8125rem] font-medium text-ink">
                           {row.descripcion}
                           {row.detalle && (
-                            <span className="block text-[0.75rem] font-normal text-ink-2">
+                            <span className="block max-w-md truncate text-[0.75rem] font-normal text-ink-3">
                               {row.detalle}
                             </span>
                           )}
@@ -550,20 +592,33 @@ export function CuentaCorrienteModule({
                             )}
                           </TableCell>
                         )}
-                        {onVerLocal && (
-                          <TableCell className="whitespace-nowrap text-right">
-                            {row.localId !== undefined && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => onVerLocal(row.localId!)}
-                                aria-label={`Ver el local ${row.localId} en la pestaña Locales`}
-                              >
-                                Ver local
-                              </Button>
-                            )}
-                          </TableCell>
-                        )}
+                        <TableCell className="whitespace-nowrap text-right">
+                          {row.localId !== undefined && onVerLocal && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => onVerLocal(row.localId!)}
+                              aria-label={`Ver el local ${row.localId} en la pestaña Locales`}
+                            >
+                              Ver local
+                            </Button>
+                          )}
+                          {row.factura && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              loading={abriendoId === row.id}
+                              disabled={abriendoId !== null}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                editar(row);
+                              }}
+                              aria-label={`Editar la factura ${row.descripcion}`}
+                            >
+                              Editar
+                            </Button>
+                          )}
+                        </TableCell>
                       </TableRow>
                     );
                   })
@@ -588,7 +643,7 @@ export function CuentaCorrienteModule({
                           {moneyIn(g.sumas[campo], g.moneda)}
                         </TableCell>
                       ))}
-                      {onVerLocal && <TableCell />}
+                      <TableCell />
                     </TableRow>
                   ))}
                 </TableFooter>
@@ -608,6 +663,16 @@ export function CuentaCorrienteModule({
           </>
         )}
       </section>
+
+      {editando && (
+        <EditInvoiceDialog
+          isOpen
+          onClose={() => setEditando(null)}
+          record={editando}
+          budgetCategories={budgetCategories}
+          onUpdate={alActualizar}
+        />
+      )}
     </div>
   );
 }

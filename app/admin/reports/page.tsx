@@ -19,6 +19,7 @@ import {
 import { useErp } from "@/src/context/ErpContext";
 import { PendingRecord } from "@/src/types/erp";
 import { aPesos } from "@/src/lib/locales/moneda";
+import { importeLinea, resolverPartida } from "@/src/lib/presupuesto/avance";
 import { money, percent, count as fmtCount } from "@/src/lib/format";
 import { cn } from "@/src/lib/utils";
 
@@ -133,8 +134,18 @@ export default function ReportsPage() {
     // tabla parece decir que no se ha ejecutado nada.
     let sinPartida = 0;
     // Consumo por partida: el nombre de la partida viaja en el comentario de
-    // la primera línea del documento.
+    // cada línea; lo cobrado del documento se reparte según el importe de sus líneas.
     const porPartida: Record<string, number> = {};
+    const cats = (
+      Array.isArray(metadata.budgetCategories)
+        ? (metadata.budgetCategories as BudgetCategory[])
+        : []
+    ).map((c) => ({
+      id: c.id ?? c.name,
+      name: c.name,
+      amount: Number(c.amount) || 0,
+      percentage: 0,
+    }));
 
     for (const r of records) {
       const esVenta = Number(r.isSell) === 1;
@@ -142,18 +153,23 @@ export default function ReportsPage() {
         const pagado = aPesos(r.paid, r.currency);
         facturado += aPesos(r.amount, r.currency);
         cobrado += pagado;
-        const partida = r.elements?.[0]?.comment;
-        if (partida) {
-          porPartida[partida] = (porPartida[partida] || 0) + pagado;
-        } else {
-          sinPartida += pagado;
+        const lineas = r.elements ?? [];
+        const suma = lineas.reduce((s, el) => s + importeLinea(el), 0);
+        if (lineas.length === 0) sinPartida += pagado;
+        for (const el of lineas) {
+          const parte =
+            pagado * (suma > 0 ? importeLinea(el) / suma : 1 / lineas.length);
+          const id = resolverPartida(el.comment, cats);
+          const nombre = cats.find((c) => c.id === id)?.name;
+          if (nombre) porPartida[nombre] = (porPartida[nombre] || 0) + parte;
+          else sinPartida += parte;
         }
       } else {
         comprado += aPesos(r.amount, r.currency);
       }
     }
     return { comprado, facturado, cobrado, porPartida, sinPartida };
-  }, [records]);
+  }, [records, metadata]);
 
   const presupuesto = Number(metadata.budget) || 0;
 

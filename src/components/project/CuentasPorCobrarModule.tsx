@@ -1,7 +1,11 @@
 "use client";
 
 import { useMemo } from "react";
-import { CuentaCorrienteModule, type CuentaRow } from "./CuentaCorrienteModule";
+import {
+  CuentaCorrienteModule,
+  type CuentaCorrienteModuleProps,
+  type CuentaRow,
+} from "./CuentaCorrienteModule";
 import { generateCuentasPorCobrarPDF } from "@/lib/generateCuentasPorCobrarPDF";
 import { useCuentasLocales } from "@/src/hooks/useCuentasLocales";
 
@@ -14,6 +18,8 @@ interface CuentasPorCobrarModuleProps {
   /** Solo los proyectos con locales en venta tienen `unique_id`. */
   uniqueId?: string;
   onVerLocal?: (localId: number) => void;
+  budgetCategories?: CuentaCorrienteModuleProps["budgetCategories"];
+  onChanged?: () => void;
 }
 
 export function CuentasPorCobrarModule({
@@ -21,6 +27,8 @@ export function CuentasPorCobrarModule({
   projectName,
   uniqueId,
   onVerLocal,
+  budgetCategories,
+  onChanged,
 }: CuentasPorCobrarModuleProps) {
   const { cuentas, estado, reintentar } = useCuentasLocales(uniqueId);
 
@@ -68,6 +76,8 @@ export function CuentasPorCobrarModule({
       extraEstado={estado}
       onRetryExtra={reintentar}
       onVerLocal={onVerLocal}
+      budgetCategories={budgetCategories}
+      onChanged={onChanged}
     />
   );
 }

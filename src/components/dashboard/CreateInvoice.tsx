@@ -26,6 +26,16 @@ import { Input } from "@/src/components/ui/input";
 import { Textarea } from "@/src/components/ui/textarea";
 import { NativeSelect } from "@/src/components/ui/native-select";
 import { Badge } from "@/src/components/ui/badge";
+import {
+  AgregarDesdePresupuestoModal,
+  PartidaSelect,
+  unidadFueraDeLista,
+  type LineaDePresupuesto,
+} from "@/src/components/dashboard/PartidasFactura";
+import { describirFactura } from "@/src/lib/facturas/descripcion";
+import { tipoProyecto } from "@/src/lib/proyectos/tipo";
+import type { Avance } from "@/src/lib/presupuesto/avance";
+import type { Presupuesto } from "@/src/types/presupuesto";
 
 // Props mínimas para el componente (solo UI)
 interface BudgetCategory {
@@ -43,6 +53,9 @@ interface CreateInvoiceDialogProps {
   documentType?: "quote" | "order" | "invoice";
   transactionType?: "sale" | "purchase";
   budgetCategories?: BudgetCategory[];
+  /** Presupuesto del proyecto y su avance: habilitan «Agregar desde presupuesto» en ventas. */
+  presupuesto?: Presupuesto;
+  avance?: Avance;
   onCreateInvoice?: (invoice: Partial<PendingRecord>) => void;
 }
 
@@ -53,8 +66,11 @@ export function CreateInvoiceDialog({
   documentType = "invoice",
   transactionType = "sale",
   budgetCategories = [],
+  presupuesto,
+  avance,
   onCreateInvoice,
 }: CreateInvoiceDialogProps) {
+  const [isPresupuestoOpen, setIsPresupuestoOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [erpBeneficiaries, setErpBeneficiaries] = useState<Beneficiary[]>([]);
@@ -63,6 +79,7 @@ export function CreateInvoiceDialog({
 
   const [taxesList, setTaxesList] = useState<TaxRate[]>([]);
   const [generalTitle, setGeneralTitle] = useState("");
+  const [descripcion, setDescripcion] = useState("");
   const [beneficiarySearch, setBeneficiarySearch] = useState("");
   const [isBeneficiaryOpen, setIsBeneficiaryOpen] = useState(false);
   const beneficiaryDropdownRef = useRef<HTMLDivElement>(null);
@@ -110,6 +127,7 @@ export function CreateInvoiceDialog({
     handleSubmit,
     control,
     watch,
+    getValues,
     setValue,
     reset,
     setError,
@@ -169,7 +187,7 @@ export function CreateInvoiceDialog({
   });
 
   // useFieldArray para elementos (items de la factura)
-  const { fields, append, remove } = useFieldArray({
+  const { fields, append, remove, replace } = useFieldArray({
     control,
     name: "elements",
   });
@@ -237,6 +255,27 @@ export function CreateInvoiceDialog({
     }
   }, [isOpen, erpDivisions, projectId, setValue]);
 
+  const divisionElegida = erpDivisions.find(
+    (d) => d.id === Number(watch("divisionId")),
+  );
+  const esObra = tipoProyecto(divisionElegida?.metadata) === "obra";
+  const clienteDeObra = esObra
+    ? String(divisionElegida?.metadata?.client ?? "")
+    : "";
+
+  // En una obra por contrato la factura de venta es para el cliente del proyecto.
+  useEffect(() => {
+    if (!isOpen || transactionType !== "sale" || !clienteDeObra) return;
+    if (getValues("beneficiaryId")) return;
+    const nombre = clienteDeObra.trim().toLowerCase();
+    const cliente = erpBeneficiaries.find(
+      (b) => b.name.trim().toLowerCase() === nombre,
+    );
+    if (!cliente) return;
+    setValue("beneficiaryId", cliente.id);
+    setSelectedBeneficiary(cliente);
+  }, [isOpen, transactionType, clienteDeObra, erpBeneficiaries, getValues, setValue]);
+
   // Update isSell and type when transactionType or documentType changes
   useEffect(() => {
     if (isOpen) {
@@ -266,6 +305,8 @@ export function CreateInvoiceDialog({
       setSubmitError(null);
       setSelectedBeneficiary(null);
       setGeneralTitle("");
+      setDescripcion("");
+      setIsPresupuestoOpen(false);
       setBeneficiarySearch("");
       setIsBeneficiaryOpen(false);
     }
@@ -325,9 +366,10 @@ export function CreateInvoiceDialog({
     total = subtotal + taxAmount - discountAmount;
   }
 
-  // Show category selector only for purchases when budget categories are available
+  // El título general solo es un selector en compras; la partida por línea sale en ambos.
   const showCategories =
     transactionType === "purchase" && budgetCategories.length > 0;
+  const conPartidas = budgetCategories.length > 0;
 
   // Update totals in form
   useEffect(() => {
@@ -337,8 +379,8 @@ export function CreateInvoiceDialog({
     setValue("dueToPay", total);
   }, [subtotal, taxAmount, total, setValue]);
 
-  const addItem = () => {
-    append({
+  const nuevaLinea = (): PendingRecordElement =>
+    ({
       id: 0,
       pendingRecordId: 0,
       description: "",
@@ -357,7 +399,34 @@ export function CreateInvoiceDialog({
               },
             ]
           : [],
-    } as PendingRecordElement);
+    }) as PendingRecordElement;
+
+  const addItem = () => append(nuevaLinea());
+
+  const descripcionSugerida = describirFactura({
+    proyecto: erpDivisions.find((d) => d.id === Number(watch("divisionId")))
+      ?.name,
+    tituloGeneral: generalTitle,
+    lineas: (watchElements ?? []).map((el) => ({
+      description: el.description,
+      comment: el.comment,
+    })),
+  });
+
+  const agregarDesdePresupuesto = (lineas: LineaDePresupuesto[]) => {
+    const nuevas = lineas.map((l) => ({
+      ...nuevaLinea(),
+      description: l.nombre,
+      comment: l.nombre,
+      quantity: l.cantidad,
+      unit: l.unidad,
+      price: l.precio,
+    }));
+    const unica = watchElements?.length === 1 ? watchElements[0] : null;
+    const vacia =
+      !!unica && !unica.description?.trim() && !(Number(unica.price) > 0);
+    if (vacia) replace(nuevas);
+    else append(nuevas);
   };
 
   const removeItem = (index: number) => {
@@ -446,9 +515,10 @@ export function CreateInvoiceDialog({
         dueDate: formatDateToISO(data.dueDate),
         reference: data.reference,
         notes: data.notes,
+        description: descripcion.trim() || descripcionSugerida,
         elements: (data.elements || []).map((el) => ({
           description: el.description,
-          comment: generalTitle,
+          comment: el.comment || generalTitle,
           quantity: el.quantity,
           price: el.price,
           unit: el.unit,
@@ -479,7 +549,7 @@ export function CreateInvoiceDialog({
           ...data,
           elements: (data.elements || []).map((el) => ({
             ...el,
-            comment: generalTitle,
+            comment: el.comment || generalTitle,
           })),
         };
         onCreateInvoice?.(dataWithTitle);
@@ -514,7 +584,7 @@ export function CreateInvoiceDialog({
         ...data,
         elements: (data.elements || []).map((el) => ({
           ...el,
-          comment: generalTitle,
+          comment: el.comment || generalTitle,
         })),
       };
       onCreateInvoice?.(dataWithTitle);
@@ -541,6 +611,11 @@ export function CreateInvoiceDialog({
 
   const FORM_ID = "crear-documento";
   const esVenta = transactionType === "sale";
+  // El presupuesto solo se factura por partidas en las obras que lo tienen.
+  const conPresupuesto =
+    esVenta &&
+    esObra &&
+    Boolean(divisionElegida?.metadata?.presupuesto);
 
   return (
     <Modal
@@ -620,6 +695,26 @@ export function CreateInvoiceDialog({
                 className="h-10 w-full rounded-[8px] border border-rule-strong bg-paper px-3 text-[0.8125rem] text-ink placeholder:text-ink-3 transition-colors duration-[120ms] hover:border-ink-3 focus:border-gold focus:outline-2 focus:outline-offset-[-1px] focus:outline-gold disabled:cursor-not-allowed disabled:bg-paper-3 disabled:text-ink-3"
               />
             </div>
+          </div>
+
+          <div className="mt-4">
+            <label
+              htmlFor="descripcion-factura"
+              className="block text-sm font-medium text-ink-2 mb-1.5"
+            >
+              Descripción de la factura
+            </label>
+            <input
+              id="descripcion-factura"
+              type="text"
+              value={descripcion}
+              onChange={(e) => setDescripcion(e.target.value)}
+              placeholder={descripcionSugerida}
+              className="h-10 w-full rounded-[8px] border border-rule-strong bg-paper px-3 text-[0.8125rem] text-ink placeholder:text-ink-3 transition-colors duration-[120ms] hover:border-ink-3 focus:border-gold focus:outline-2 focus:outline-offset-[-1px] focus:outline-gold disabled:cursor-not-allowed disabled:bg-paper-3 disabled:text-ink-3"
+            />
+            <p className="text-xs text-ink-3 mt-1">
+              Opcional. Si la dejas vacía se usa la sugerida.
+            </p>
           </div>
         </div>
 
@@ -828,16 +923,37 @@ export function CreateInvoiceDialog({
             <h3 className="text-base sm:text-lg font-semibold text-ink">
               Elementos de la {getDocumentName()}
             </h3>
-            <button
-              type="button"
-              onClick={addItem}
-              style={{ borderRadius: "50px" }}
-              className="flex items-center justify-center gap-2 px-4 py-2 bg-shell text-white rounded-md hover:bg-shell-2 transition-colors text-sm font-medium w-full sm:w-auto"
-            >
-              <Plus className="w-4 h-4" />
-              <span className="font-bold">Agregar Elemento</span>
-            </button>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              {conPresupuesto && presupuesto && avance && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setIsPresupuestoOpen(true)}
+                  className="w-full sm:w-auto"
+                >
+                  Agregar desde presupuesto
+                </Button>
+              )}
+              <button
+                type="button"
+                onClick={addItem}
+                style={{ borderRadius: "50px" }}
+                className="flex items-center justify-center gap-2 px-4 py-2 bg-shell text-white rounded-md hover:bg-shell-2 transition-colors text-sm font-medium w-full sm:w-auto"
+              >
+                <Plus className="w-4 h-4" />
+                <span className="font-bold">Agregar Elemento</span>
+              </button>
+            </div>
           </div>
+          {conPresupuesto && presupuesto && avance && (
+            <AgregarDesdePresupuestoModal
+              open={isPresupuestoOpen}
+              onClose={() => setIsPresupuestoOpen(false)}
+              presupuesto={presupuesto}
+              avance={avance}
+              onAgregar={agregarDesdePresupuesto}
+            />
+          )}
 
           {/* Título General */}
           <div className="mb-4">
@@ -977,6 +1093,9 @@ export function CreateInvoiceDialog({
                           <option value="CUBETA">CUBETA</option>
                           <option value="LÁMINA">LÁMINA</option>
                           <option value="VARILLA">VARILLA</option>
+                          {unidadFueraDeLista(element?.unit) && (
+                            <option value={element?.unit}>{element?.unit}</option>
+                          )}
                         </select>
                       </div>
                       <div>
@@ -1082,6 +1201,9 @@ export function CreateInvoiceDialog({
                         <option value="CUBETA">CUBETA</option>
                         <option value="LÁMINA">LÁMINA</option>
                         <option value="VARILLA">VARILLA</option>
+                        {unidadFueraDeLista(element?.unit) && (
+                          <option value={element?.unit}>{element?.unit}</option>
+                        )}
                       </select>
                     </div>
 
@@ -1144,6 +1266,18 @@ export function CreateInvoiceDialog({
                       </button>
                     </div>
                   </div>
+                  {conPartidas && (
+                    <div className="mt-2">
+                      <PartidaSelect
+                        id={`partida-${field.id}`}
+                        comentario={element?.comment}
+                        categorias={budgetCategories}
+                        onChange={(nombre) =>
+                          setValue(`elements.${index}.comment`, nombre)
+                        }
+                      />
+                    </div>
+                  )}
                 </div>
               );
             })}

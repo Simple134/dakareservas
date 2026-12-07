@@ -630,6 +630,25 @@ export interface PayPendingRecordBody {
   metadata?: Record<string, unknown>;
 }
 
+/** Un solo pago/cobro repartido entre varias facturas del mismo beneficiario. */
+export interface PayGroupBody {
+  pendingRecordIds: number[];
+  amount?: number; // por defecto, la suma de lo pendiente
+  paymentMethod: "CASH" | "TRANSFER" | "CARD";
+  accountId?: number;
+  date?: string;
+  reference?: string;
+  description?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface PayGroupResult {
+  ok: boolean;
+  groupPaymentId: string;
+  pagadas: { id: number; monto: number }[];
+  fallo?: { id: number; mensaje: string };
+}
+
 export interface CreateResourceBody {
   // CAMPOS OBLIGATORIOS
   name: string; // Mínimo 2 caracteres

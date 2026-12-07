@@ -12,6 +12,16 @@ import {
 } from "lucide-react";
 import { Modal } from "@/src/components/ui/modal";
 import { Button } from "@/src/components/ui/button";
+import {
+  AgregarDesdePresupuestoModal,
+  PartidaSelect,
+  type LineaDePresupuesto,
+} from "@/src/components/dashboard/PartidasFactura";
+import { describirFactura } from "@/src/lib/facturas/descripcion";
+import { tipoProyecto } from "@/src/lib/proyectos/tipo";
+import type { Avance } from "@/src/lib/presupuesto/avance";
+import { usePresupuestoDivision } from "@/src/lib/presupuesto/usePresupuestoDivision";
+import type { Presupuesto } from "@/src/types/presupuesto";
 import { cn } from "@/src/lib/utils";
 
 import { useErp } from "@/src/context/ErpContext";
@@ -36,6 +46,9 @@ interface EditInvoiceDialogProps {
   onClose: () => void;
   record: InvoiceItem;
   budgetCategories?: BudgetCategory[];
+  /** Si no se pasan, se consultan del proyecto de la factura (solo ventas). */
+  presupuesto?: Presupuesto;
+  avance?: Avance;
   onUpdate: () => void;
 }
 
@@ -44,6 +57,8 @@ export function EditInvoiceDialog({
   onClose,
   record,
   budgetCategories = [],
+  presupuesto: presupuestoProp,
+  avance: avanceProp,
   onUpdate,
 }: EditInvoiceDialogProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -51,7 +66,9 @@ export function EditInvoiceDialog({
   const [submitSuccess, setSubmitSuccess] = useState(false);
   const [erpBeneficiaries, setErpBeneficiaries] = useState<Beneficiary[]>([]);
   const [savingElementId, setSavingElementId] = useState<number | null>(null);
-  const [originalElements] = useState(record.elements || []);
+  const [originalElements, setOriginalElements] = useState(
+    record.elements || [],
+  );
   const [selectedBeneficiary, setSelectedBeneficiary] =
     useState<Beneficiary | null>(null);
 
@@ -59,6 +76,8 @@ export function EditInvoiceDialog({
   const [generalTitle, setGeneralTitle] = useState(
     (record.elements || [])[0]?.comment || "",
   );
+  const [descripcion, setDescripcion] = useState(record.description ?? "");
+  const [isPresupuestoOpen, setIsPresupuestoOpen] = useState(false);
   const [beneficiarySearch, setBeneficiarySearch] = useState("");
   const [isBeneficiaryOpen, setIsBeneficiaryOpen] = useState(false);
   const beneficiaryDropdownRef = useRef<HTMLDivElement>(null);
@@ -73,6 +92,14 @@ export function EditInvoiceDialog({
     );
 
   const { divisions: erpDivisions } = useErp();
+
+  const esVenta = Boolean(record.isSell);
+  const delProyecto = usePresupuestoDivision(
+    record.divisionId,
+    isOpen && esVenta && !(presupuestoProp && avanceProp),
+  );
+  const presupuesto = presupuestoProp ?? delProyecto.presupuesto;
+  const avance = avanceProp ?? delProyecto.avance;
 
   // Determine document type
   const documentType =
@@ -249,6 +276,19 @@ export function EditInvoiceDialog({
 
   // Show category selector only for purchases when budget categories are available
   const showCategories = !record.isSell && budgetCategories.length > 0;
+  const categoriasPartida =
+    budgetCategories.length > 0 ? budgetCategories : delProyecto.categorias;
+  const conPartidas = categoriasPartida.length > 0;
+
+  // Las líneas sin partida propia (o con la del título anterior) siguen al título general.
+  const cambiarTituloGeneral = (nuevo: string) => {
+    (watchElements ?? []).forEach((el, i) => {
+      const actual = el.comment ?? "";
+      if (!actual || actual === generalTitle)
+        setValue(`elements.${i}.comment`, nuevo);
+    });
+    setGeneralTitle(nuevo);
+  };
 
   // Update totals in form
   useEffect(() => {
@@ -257,8 +297,8 @@ export function EditInvoiceDialog({
     setValue("amount", total);
   }, [subtotal, taxAmount, total, setValue]);
 
-  const addItem = () => {
-    append({
+  const nuevaLinea = (): PendingRecordElement =>
+    ({
       id: 0,
       pendingRecordId: record.id,
       description: "",
@@ -277,8 +317,35 @@ export function EditInvoiceDialog({
               },
             ]
           : [],
-    } as PendingRecordElement);
-  };
+    }) as PendingRecordElement;
+
+  const addItem = () => append(nuevaLinea());
+
+  const agregarDesdePresupuesto = (lineas: LineaDePresupuesto[]) =>
+    append(
+      lineas.map((l) => ({
+        ...nuevaLinea(),
+        description: l.nombre,
+        comment: l.nombre,
+        quantity: l.cantidad,
+        unit: l.unidad,
+        price: l.precio,
+      })),
+    );
+
+  const divisionElegida = erpDivisions.find(
+    (d) => d.id === watch("divisionId"),
+  );
+  const proyectoNombre = divisionElegida?.name;
+  // El presupuesto solo se factura por partidas en las obras que lo tienen.
+  const conPresupuesto =
+    esVenta &&
+    tipoProyecto(divisionElegida?.metadata) === "obra" &&
+    Boolean(divisionElegida?.metadata?.presupuesto);
+  const descripcionSugerida = describirFactura({
+    proyecto: proyectoNombre,
+    lineas: watchElements ?? [],
+  });
 
   // Auto-add one element when dialog opens with no elements (wait for taxes to load for correct ITBIS default)
   useEffect(() => {
@@ -319,9 +386,13 @@ export function EditInvoiceDialog({
   };
 
   // Save individual element (create new or update existing)
-  const saveElement = async (index: number) => {
+  // `silencioso`: lo llama «Guardar cambios», que refresca una sola vez al final.
+  const saveElement = async (
+    index: number,
+    { silencioso = false }: { silencioso?: boolean } = {},
+  ): Promise<boolean> => {
     const element = watchElements?.[index];
-    if (!element) return;
+    if (!element) return false;
 
     setSavingElementId(element.id || index);
 
@@ -333,7 +404,7 @@ export function EditInvoiceDialog({
         const elementPayload = {
           pendingRecordId: record.id,
           description: element.description,
-          comment: generalTitle,
+          comment: element.comment || generalTitle,
           quantity: Number(element.quantity) || 0,
           unit: element.unit || "UD",
           price: Number(element.price) || 0,
@@ -366,7 +437,7 @@ export function EditInvoiceDialog({
         const elementPayload = {
           id: element.id,
           description: element.description,
-          comment: generalTitle,
+          comment: element.comment || generalTitle,
           quantity: Number(element.quantity) || 0,
           unit: element.unit || "UD",
           price: Number(element.price) || 0,
@@ -424,13 +495,23 @@ export function EditInvoiceDialog({
         }
       }
 
-      // Refresh the data
-      onUpdate();
+      // Una línea nueva ya tiene id: un segundo guardado la actualiza, no la duplica.
+      if (elementId > 0) {
+        setValue(`elements.${index}.id`, elementId);
+        setOriginalElements((prev) => [
+          ...prev.filter((el) => el.id !== elementId),
+          { ...element, id: elementId } as PendingRecordElement,
+        ]);
+      }
+
+      if (!silencioso) onUpdate();
+      return true;
     } catch (error) {
       console.error("Error saving element:", error);
       setSubmitError(
         error instanceof Error ? error.message : "Error al guardar elemento",
       );
+      return false;
     } finally {
       setSavingElementId(null);
     }
@@ -455,6 +536,7 @@ export function EditInvoiceDialog({
       original.unit !== currentElement.unit ||
       original.price !== Number(currentElement.price) ||
       original.variation !== Number(currentElement.variation) ||
+      (original.comment ?? "") !== (currentElement.comment ?? "") ||
       (original.taxes?.[0]?.taxRateId ?? 0) !==
         (currentElement.taxes?.[0]?.taxRateId ?? 0)
     );
@@ -499,6 +581,17 @@ export function EditInvoiceDialog({
     setIsSubmitting(true);
 
     try {
+      // Las líneas nuevas o editadas solo se guardan con su icono: se guardan
+      // aquí para que «Guardar cambios» no las pierda.
+      for (let i = 0; i < (data.elements ?? []).length; i++) {
+        const el = watchElements?.[i];
+        if (!el || !hasElementChanges(i)) continue;
+        const nueva = !el.id;
+        if (nueva && !el.description?.trim() && !(Number(el.price) > 0))
+          continue;
+        if (!(await saveElement(i, { silencioso: true }))) return;
+      }
+
       const formatDateToISO = (dateStr: string | undefined): string => {
         if (!dateStr) return new Date().toISOString();
         try {
@@ -518,7 +611,7 @@ export function EditInvoiceDialog({
         notes: data.notes,
         beneficiaryId: data.beneficiaryId,
         divisionId: data.divisionId,
-        description: generalTitle,
+        description: descripcion.trim() || descripcionSugerida,
       };
 
       const recordResponse = await fetch(`/api/erp/pendingRecord/update`, {
@@ -652,6 +745,27 @@ export function EditInvoiceDialog({
               />
             </div>
           </div>
+
+          <div className="mt-4">
+            <label
+              htmlFor="descripcion-factura"
+              className="block text-sm font-medium text-ink-2 mb-1.5"
+            >
+              Descripción de la factura
+            </label>
+            <input
+              id="descripcion-factura"
+              type="text"
+              value={descripcion}
+              onChange={(e) => setDescripcion(e.target.value)}
+              placeholder={descripcionSugerida}
+              className="h-10 w-full rounded-[8px] border border-rule-strong bg-paper px-3 text-[0.8125rem] text-ink placeholder:text-ink-3 transition-colors duration-[120ms] hover:border-ink-3 focus:border-gold focus:outline-2 focus:outline-offset-[-1px] focus:outline-gold disabled:cursor-not-allowed disabled:bg-paper-3 disabled:text-ink-3"
+            />
+            <p className="text-xs text-ink-3 mt-1">
+              Si la dejas vacía se usa la sugerida, armada con el proyecto y las
+              partidas.
+            </p>
+          </div>
         </div>
 
         {/* Asignación de Proyecto */}
@@ -748,16 +862,37 @@ export function EditInvoiceDialog({
             <h3 className="text-base sm:text-lg font-semibold text-ink">
               Elementos
             </h3>
-            <button
-              type="button"
-              onClick={addItem}
-              style={{ borderRadius: "50px" }}
-              className="flex items-center justify-center gap-2 px-4 py-2 bg-shell text-white rounded-md hover:bg-shell-2 transition-colors text-sm font-medium w-full sm:w-auto"
-            >
-              <Plus className="w-4 h-4" />
-              <span className="font-bold">Agregar Elemento</span>
-            </button>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              {conPresupuesto && presupuesto && avance && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setIsPresupuestoOpen(true)}
+                  className="w-full sm:w-auto"
+                >
+                  Agregar desde presupuesto
+                </Button>
+              )}
+              <button
+                type="button"
+                onClick={addItem}
+                style={{ borderRadius: "50px" }}
+                className="flex items-center justify-center gap-2 px-4 py-2 bg-shell text-white rounded-md hover:bg-shell-2 transition-colors text-sm font-medium w-full sm:w-auto"
+              >
+                <Plus className="w-4 h-4" />
+                <span className="font-bold">Agregar Elemento</span>
+              </button>
+            </div>
           </div>
+          {conPresupuesto && presupuesto && avance && (
+            <AgregarDesdePresupuestoModal
+              open={isPresupuestoOpen}
+              onClose={() => setIsPresupuestoOpen(false)}
+              presupuesto={presupuesto}
+              avance={avance}
+              onAgregar={agregarDesdePresupuesto}
+            />
+          )}
 
           {/* Título General */}
           <div className="mb-4">
@@ -774,7 +909,7 @@ export function EditInvoiceDialog({
                   const cat = budgetCategories.find(
                     (c) => c.id === e.target.value,
                   );
-                  if (cat) setGeneralTitle(cat.name);
+                  if (cat) cambiarTituloGeneral(cat.name);
                 }}
                 className="h-10 w-full rounded-[8px] border border-rule-strong bg-paper px-3 text-[0.8125rem] text-ink placeholder:text-ink-3 transition-colors duration-[120ms] hover:border-ink-3 focus:border-gold focus:outline-2 focus:outline-offset-[-1px] focus:outline-gold disabled:cursor-not-allowed disabled:bg-paper-3 disabled:text-ink-3"
               >
@@ -789,7 +924,7 @@ export function EditInvoiceDialog({
               <input
                 type="text"
                 value={generalTitle}
-                onChange={(e) => setGeneralTitle(e.target.value)}
+                onChange={(e) => cambiarTituloGeneral(e.target.value)}
                 placeholder="Ej: Materiales, Mano de Obra, Estructura..."
                 className="h-10 w-full rounded-[8px] border border-rule-strong bg-paper px-3 text-[0.8125rem] text-ink placeholder:text-ink-3 transition-colors duration-[120ms] hover:border-ink-3 focus:border-gold focus:outline-2 focus:outline-offset-[-1px] focus:outline-gold disabled:cursor-not-allowed disabled:bg-paper-3 disabled:text-ink-3"
               />
@@ -1102,6 +1237,18 @@ export function EditInvoiceDialog({
                       </button>
                     </div>
                   </div>
+                  {conPartidas && (
+                    <div className="mt-2">
+                      <PartidaSelect
+                        id={`partida-${field.id}`}
+                        comentario={element?.comment}
+                        categorias={categoriasPartida}
+                        onChange={(nombre) =>
+                          setValue(`elements.${index}.comment`, nombre)
+                        }
+                      />
+                    </div>
+                  )}
                 </div>
               );
             })}

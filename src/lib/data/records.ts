@@ -19,8 +19,11 @@ import type {
   RecordPayload,
   InvoiceResponse,
   PayPendingRecordBody,
+  PayGroupBody,
+  PayGroupResult,
   PendingRecordElement,
 } from "@/src/types/erp";
+import { ErrorValidacionPago, repartirPago } from "@/src/lib/pagos/repartir";
 
 /**
  * Los anidados se piden sobre la TABLA, no sobre la vista: PostgREST solo
@@ -126,6 +129,18 @@ export async function createPendingRecord(
     p: payload,
   });
   if (error) fallar("crear documento", error);
+
+  // El RPC no guarda `description`: se persiste aparte.
+  const descripcion =
+    typeof payload.description === "string" ? payload.description.trim() : "";
+  if (descripcion) {
+    const { error: errorDescripcion } = await supabaseAdmin
+      .from("pending_records")
+      .update({ description: descripcion })
+      .eq("id", data.id);
+    if (errorDescripcion)
+      fallar("guardar la descripción de la factura", errorDescripcion);
+  }
 
   let taxId: string | undefined = data.taxId ?? undefined;
   if (llevaNcf && !taxId) {
@@ -393,16 +408,123 @@ export async function removePendingRecordElementTaxes(data: {
 
 // -------------------------------------------------------------------- pagos
 
-export async function payPendingRecord(
-  data: PayPendingRecordBody,
-): Promise<PayPendingRecordBody> {
+async function pagarSinSync(data: PayPendingRecordBody) {
   const { error } = await supabaseAdmin.rpc("pay_pending_record", { p: data });
   if (error) fallar("registrar pago", error);
   await registrarEvento(data.pendingRecordId, "invoice:paid", {
     amount: data.amount,
   });
+}
+
+export async function payPendingRecord(
+  data: PayPendingRecordBody,
+): Promise<PayPendingRecordBody> {
+  await pagarSinSync(data);
   await syncJournalBestEffort();
   return data;
+}
+
+const ESTADOS_NO_PAGABLES = [
+  "CANCELLED",
+  "CANCELED",
+  "VOIDED",
+  "DELETED",
+  "REJECTED",
+  "FAILED",
+  "PAID",
+];
+
+/**
+ * Un pago repartido entre varias facturas del mismo beneficiario, de la más
+ * antigua a la más reciente. Los pagos son secuenciales: si uno falla se
+ * detiene y se informa qué quedó pagado. Los errores de validación lanzan
+ * `ErrorValidacionPago` antes de escribir nada.
+ */
+export async function payPendingRecordsGroup(
+  body: PayGroupBody,
+): Promise<PayGroupResult> {
+  if (!["CASH", "TRANSFER", "CARD"].includes(body.paymentMethod)) {
+    throw new ErrorValidacionPago("Método de pago no válido");
+  }
+  const ids = [
+    ...new Set(
+      Array.isArray(body.pendingRecordIds) ? body.pendingRecordIds : [],
+    ),
+  ];
+  if (ids.length < 2) {
+    throw new ErrorValidacionPago("Selecciona al menos dos facturas");
+  }
+
+  const facturas = await cargarPorIds(ids);
+  if (facturas.length !== ids.length) {
+    throw new ErrorValidacionPago("Alguna factura no existe");
+  }
+  if (facturas.some((f) => f.type !== "INVOICE")) {
+    throw new ErrorValidacionPago("Solo se pueden pagar facturas");
+  }
+  if (new Set(facturas.map((f) => f.beneficiaryId)).size > 1) {
+    throw new ErrorValidacionPago(
+      "Las facturas son de distintos beneficiarios",
+    );
+  }
+  if (new Set(facturas.map((f) => f.isSell)).size > 1) {
+    throw new ErrorValidacionPago("No se mezclan ventas y compras");
+  }
+  if (new Set(facturas.map((f) => f.currency ?? "DOP")).size > 1) {
+    throw new ErrorValidacionPago("Las facturas están en monedas distintas");
+  }
+  if (facturas.some((f) => ESTADOS_NO_PAGABLES.includes(String(f.state)))) {
+    throw new ErrorValidacionPago("Hay facturas canceladas o ya pagadas");
+  }
+
+  const reparto = repartirPago(
+    facturas.map((f) => ({
+      id: f.id,
+      fecha: String(f.date ?? ""),
+      pendiente: f.dueToPay,
+    })),
+    body.amount,
+  ).filter((p) => p.monto > 0);
+
+  const groupPaymentId = crypto.randomUUID();
+  const metadata = {
+    ...body.metadata,
+    groupPaymentId,
+    groupInvoiceIds: reparto.map((p) => p.id),
+  };
+  const pagadas: PayGroupResult["pagadas"] = [];
+  let resultado: PayGroupResult = { ok: true, groupPaymentId, pagadas };
+
+  for (const parte of reparto) {
+    try {
+      await pagarSinSync({
+        pendingRecordId: parte.id,
+        paymentMethod: body.paymentMethod,
+        accountId: body.accountId ?? 165,
+        amount: parte.monto,
+        reference: body.reference,
+        description: body.description,
+        state: "COMPLETED",
+        date: body.date,
+        metadata,
+      });
+      pagadas.push({ id: parte.id, monto: parte.monto });
+    } catch (e) {
+      resultado = {
+        ok: false,
+        groupPaymentId,
+        pagadas,
+        fallo: {
+          id: parte.id,
+          mensaje: e instanceof Error ? e.message : String(e),
+        },
+      };
+      break;
+    }
+  }
+
+  if (pagadas.length) await syncJournalBestEffort();
+  return resultado;
 }
 
 /** Conversión cotización -> orden -> factura, clonando líneas e impuestos. */

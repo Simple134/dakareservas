@@ -5,6 +5,8 @@ import { Modal } from "@/src/components/ui/modal";
 import { Button } from "@/src/components/ui/button";
 import { useState, useEffect } from "react";
 import { Beneficiary } from "@/src/types/erp";
+import { TipoProyectoSelector } from "@/src/components/project/TipoProyectoSelector";
+import { tipoProyecto, type TipoProyecto } from "@/src/lib/proyectos/tipo";
 import AddBeneficiaryModal from "@/src/components/AddBeneficiaryModal";
 
 interface EditProjectModalProps {
@@ -45,6 +47,7 @@ export function EditProjectModal({
   const [isClientModalOpen, setIsClientModalOpen] = useState(false);
 
   // Form fields
+  const [tipo, setTipo] = useState<TipoProyecto>(tipoProyecto(metadata));
   const [projectName, setProjectName] = useState(currentData.name);
   const [client, setClient] = useState(currentData.client);
   const [location, setLocation] = useState(currentData.location);
@@ -86,6 +89,7 @@ export function EditProjectModal({
     if (isOpen) {
       fetchClients();
       // Reset form with current data when modal opens
+      setTipo(tipoProyecto(metadata));
       setProjectName(currentData.name);
       setClient(currentData.client);
       setLocation(currentData.location);
@@ -109,7 +113,7 @@ export function EditProjectModal({
       setError(null);
       setConfirmDelete(false);
     }
-  }, [isOpen, currentData]);
+  }, [isOpen, currentData, metadata]);
 
   const handleSave = async () => {
     if (!projectName) {
@@ -132,6 +136,12 @@ export function EditProjectModal({
           type: "PROJECT",
           metadata: {
             ...metadata,
+            tipoProyecto: tipo,
+            // Un proyecto de locales usa su id de división como `unique_id`
+            // (clave de app_data); nunca se pisa uno existente (Plaza usa 15).
+            ...(tipo === "locales" && !metadata?.unique_id
+              ? { unique_id: divisionId }
+              : {}),
             client,
             location,
             status,
@@ -263,6 +273,10 @@ export function EditProjectModal({
               Información del Proyecto
             </h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="md:col-span-2">
+                <TipoProyectoSelector value={tipo} onChange={setTipo} />
+              </div>
+
               <div className="md:col-span-2">
                 <label className="block text-sm font-medium text-ink mb-1">
                   Nombre del Proyecto *
