@@ -238,6 +238,7 @@ export const updateFiscalNumeral = (data: {
   type: FiscalNumeralType;
   nextValue: number;
   maxValue: number | null;
+  prefix?: string;
 }) => entities.updateFiscalNumeral(data);
 
 // ----------------------------------------------------------------- appData

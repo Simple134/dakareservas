@@ -107,6 +107,11 @@ const NOMBRE_COMPROBANTE: Record<FiscalNumeralType, string> = {
   GOVERNMENT: "Gubernamental",
   TAX_CREDIT_ELECTRONIC: "E31 · Crédito fiscal electrónico",
   CONSUMER_ELECTRONIC: "E32 · Consumo electrónico",
+  NORMAL: "Factura normal",
+};
+
+const DESCRIPCION_COMPROBANTE: Partial<Record<FiscalNumeralType, string>> = {
+  NORMAL: "Numeración interna, sin valor fiscal (FAC-0000001).",
 };
 
 /** La API de comprobantes exige el token de la sesión: no viaja en cookies. */
@@ -142,9 +147,12 @@ function SecuenciaFiscal({
   const [ultimo, setUltimo] = useState(
     numeral.maxValue === null ? "" : String(numeral.maxValue),
   );
+  const [prefijo, setPrefijo] = useState(numeral.prefix);
   const [guardando, setGuardando] = useState(false);
   const [aviso, setAviso] = useState<Aviso>(null);
 
+  const prefijoLimpio = prefijo.trim();
+  const prefijoValido = /^[A-Za-z0-9-]{1,10}$/.test(prefijoLimpio);
   const nextValue = Number(proximo);
   const maxValue = ultimo === "" ? null : Number(ultimo);
   const proximoValido = proximo !== "" && nextValue >= 1;
@@ -152,7 +160,10 @@ function SecuenciaFiscal({
   const ultimoValido = maxValue === null || nextValue <= maxValue + 1;
   const agotada = maxValue !== null && nextValue > maxValue;
   const cambiado =
-    nextValue !== numeral.nextValue || maxValue !== numeral.maxValue;
+    nextValue !== numeral.nextValue ||
+    maxValue !== numeral.maxValue ||
+    prefijoLimpio !== numeral.prefix;
+  const idPrefijo = `ncf-prefijo-${numeral.type}`;
   const idProximo = `ncf-proximo-${numeral.type}`;
   const idUltimo = `ncf-ultimo-${numeral.type}`;
 
@@ -166,7 +177,12 @@ function SecuenciaFiscal({
           "Content-Type": "application/json",
           ...(await cabeceraSesion()),
         },
-        body: JSON.stringify({ type: numeral.type, nextValue, maxValue }),
+        body: JSON.stringify({
+          type: numeral.type,
+          nextValue,
+          maxValue,
+          prefix: prefijoLimpio,
+        }),
       });
       const cuerpo = await res.json();
       if (!res.ok) throw new Error(cuerpo.details || cuerpo.error);
@@ -190,7 +206,8 @@ function SecuenciaFiscal({
       className="border-b border-rule py-4 first:pt-0 last:border-0 last:pb-0"
       onSubmit={(e) => {
         e.preventDefault();
-        if (cambiado && proximoValido && ultimoValido) guardar();
+        if (cambiado && proximoValido && ultimoValido && prefijoValido)
+          guardar();
       }}
     >
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -206,14 +223,36 @@ function SecuenciaFiscal({
             <>
               Próximo comprobante:{" "}
               <span className="tabular font-mono font-medium text-ink">
-                {formatNcf(numeral.prefix, nextValue)}
+                {formatNcf(prefijoValido ? prefijoLimpio : numeral.prefix, nextValue)}
               </span>
             </>
           ) : null}
         </p>
       </div>
 
-      <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
+      {DESCRIPCION_COMPROBANTE[numeral.type] && (
+        <p className="mt-1 text-[0.8125rem] text-ink-2">
+          {DESCRIPCION_COMPROBANTE[numeral.type]}
+        </p>
+      )}
+
+      <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div>
+          <Label htmlFor={idPrefijo}>Prefijo</Label>
+          <Input
+            id={idPrefijo}
+            className="mt-1.5"
+            maxLength={10}
+            state={prefijoValido ? "idle" : "error"}
+            value={prefijo}
+            onChange={(e) => setPrefijo(e.target.value)}
+          />
+          {!prefijoValido && (
+            <p className="mt-1.5 text-[0.75rem] text-danger">
+              De 1 a 10 letras, números o guiones.
+            </p>
+          )}
+        </div>
         <div>
           <Label htmlFor={idProximo}>Próximo número a emitir</Label>
           <Input
@@ -257,7 +296,13 @@ function SecuenciaFiscal({
           type="submit"
           size="sm"
           variant="outline"
-          disabled={!cambiado || !proximoValido || !ultimoValido || guardando}
+          disabled={
+            !cambiado ||
+            !proximoValido ||
+            !ultimoValido ||
+            !prefijoValido ||
+            guardando
+          }
           loading={guardando}
         >
           Guardar secuencia {numeral.prefix}
@@ -282,7 +327,10 @@ function ComprobantesPanel() {
         const cuerpo = await res.json();
         if (!res.ok) throw new Error(cuerpo.details || cuerpo.error);
         if (!vivo) return;
-        setNumerales(cuerpo as FiscalNumeral[]);
+        // B01 ya no se emite: no se edita.
+        setNumerales(
+          (cuerpo as FiscalNumeral[]).filter((n) => n.type !== "TAX_CREDIT"),
+        );
         setError(null);
       } catch (e) {
         if (!vivo) return;
@@ -297,7 +345,7 @@ function ComprobantesPanel() {
   return (
     <Panel
       title="Comprobantes fiscales"
-      description="Secuencias de NCF autorizadas por la DGII. Toda factura de venta toma el siguiente número de la secuencia B01, salvo que se emita como E31 o E32 electrónico; esas dos secuencias son locales y arrancan en 1."
+      description="Secuencias de comprobantes. Toda factura de venta toma el siguiente número de la secuencia normal (FAC-, interna y sin valor fiscal), salvo que se emita como E31 o E32 electrónico. Las tres son locales y arrancan en 1."
     >
       {error ? (
         <div className="space-y-3">

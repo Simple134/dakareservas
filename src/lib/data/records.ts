@@ -111,7 +111,7 @@ export async function getPendingRecordById(
 
 type TipoNcf = NonNullable<RecordPayload["ncfType"]>;
 const TIPOS_NCF: readonly TipoNcf[] = [
-  "TAX_CREDIT",
+  "NORMAL",
   "TAX_CREDIT_ELECTRONIC",
   "CONSUMER_ELECTRONIC",
 ];
@@ -142,7 +142,7 @@ async function exigirRncParaE31(
 /**
  * Alta de documento con sus líneas e impuestos, en una sola transacción.
  *
- * Toda factura de venta sale con un NCF de crédito fiscal (B01), sea al
+ * Toda factura de venta sale con número de la secuencia interna FAC- (NORMAL), sea al
  * contado o a crédito, salvo que se pida E31 o E32 con `ncfType`. El número se reserva después del alta para no quemar
  * uno si esta falla: un salto en la secuencia hay que reportarlo a la DGII.
  */
@@ -153,7 +153,7 @@ export async function createPendingRecord(
     payload.type === "INVOICE" &&
     (payload.isSell === true || (payload.isSell as unknown) === 1) &&
     !payload.taxId;
-  const ncfType = payload.ncfType ?? "TAX_CREDIT";
+  const ncfType = payload.ncfType ?? "NORMAL";
   if (!TIPOS_NCF.includes(ncfType))
     rechazarNcf(400, "Tipo de comprobante inválido.");
   const clientTaxId = payload.clientTaxId?.trim() || undefined;
@@ -226,12 +226,12 @@ export async function createPendingRecord(
 }
 
 /**
- * Da un NCF (B01 por defecto, o E31/E32) a una factura de venta emitida sin
+ * Da un número (FAC- por defecto, o E31/E32) a una factura de venta emitida sin
  * comprobante. Devuelve el número asignado.
  */
 export async function assignFiscalNumeral(
   id: number,
-  ncfType: TipoNcf = "TAX_CREDIT",
+  ncfType: TipoNcf = "NORMAL",
 ): Promise<string> {
   const rechazar = rechazarNcf;
   if (!TIPOS_NCF.includes(ncfType))

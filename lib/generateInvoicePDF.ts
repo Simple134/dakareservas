@@ -112,13 +112,21 @@ export async function construirInvoicePDF(data: InvoicePDFData) {
     yPosition = last - 15;
   };
 
-  // Leyenda según el comprobante: B01 y E31 dan crédito fiscal; E32 es consumo.
+  // Leyenda según el comprobante: E31 y B (histórico) dan crédito fiscal; E32 es
+  // consumo; FAC- es numeración interna sin valor fiscal.
   if (isSell && ncf) {
     const leyenda = ncf.startsWith("E32")
       ? "FACTURA DE CONSUMO ELECTRÓNICA"
-      : "FACTURA VÁLIDA PARA CRÉDITO FISCAL";
+      : ncf.startsWith("E") || ncf.startsWith("B")
+        ? "FACTURA VÁLIDA PARA CRÉDITO FISCAL"
+        : "FACTURA";
+    const etiqueta = ncf.startsWith("E")
+      ? "e-NCF"
+      : ncf.startsWith("B")
+        ? "NCF"
+        : "No.";
     emit(leyenda, fontBold, 10);
-    emit(`${ncf.startsWith("E") ? "e-NCF" : "NCF"}: ${ncf}`, fontBold, 10);
+    emit(`${etiqueta}: ${ncf}`, fontBold, 10);
   }
 
   const clientName =

@@ -27,6 +27,7 @@ import { Input } from "@/src/components/ui/input";
 import { Textarea } from "@/src/components/ui/textarea";
 import { NativeSelect } from "@/src/components/ui/native-select";
 import { Badge } from "@/src/components/ui/badge";
+import { usePresupuestoDivision } from "@/src/lib/presupuesto/usePresupuestoDivision";
 import {
   AgregarDesdePresupuestoModal,
   PartidaSelect,
@@ -66,7 +67,7 @@ export function CreateInvoiceDialog({
   projectId,
   documentType = "invoice",
   transactionType = "sale",
-  budgetCategories = [],
+  budgetCategories: budgetCategoriesProp = [],
   presupuesto,
   avance,
   onCreateInvoice,
@@ -163,7 +164,7 @@ export function CreateInvoiceDialog({
       isInstantDelivery: false,
       reference: "",
       notes: "",
-      ncfType: "TAX_CREDIT",
+      ncfType: "NORMAL",
       // Arrays
       elements: [
         {
@@ -261,6 +262,15 @@ export function CreateInvoiceDialog({
   const divisionElegida = erpDivisions.find(
     (d) => d.id === Number(watch("divisionId")),
   );
+  // Sin categorías por prop (p. ej. desde Facturas), se cargan las del proyecto elegido.
+  const delProyecto = usePresupuestoDivision(
+    divisionElegida?.id,
+    isOpen && budgetCategoriesProp.length === 0 && Boolean(divisionElegida),
+  );
+  const budgetCategories =
+    budgetCategoriesProp.length > 0
+      ? budgetCategoriesProp
+      : delProyecto.categorias;
   const esObra = tipoProyecto(divisionElegida?.metadata) === "obra";
   const clienteDeObra = esObra
     ? String(divisionElegida?.metadata?.client ?? "")
@@ -1527,7 +1537,7 @@ export function CreateInvoiceDialog({
                     Comprobante
                   </label>
                   <NativeSelect {...register("ncfType")}>
-                    <option value="TAX_CREDIT">Normal (B01)</option>
+                    <option value="NORMAL">Normal (FAC-)</option>
                     <option value="TAX_CREDIT_ELECTRONIC">
                       E31 · Crédito fiscal electrónico
                     </option>

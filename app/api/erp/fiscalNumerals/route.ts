@@ -11,6 +11,7 @@ const TIPOS: readonly FiscalNumeralType[] = [
   "GOVERNMENT",
   "TAX_CREDIT_ELECTRONIC",
   "CONSUMER_ELECTRONIC",
+  "NORMAL",
 ];
 
 export async function GET(request: NextRequest) {
@@ -48,6 +49,7 @@ export async function PUT(request: NextRequest) {
         body.maxValue === null || body.maxValue === ""
           ? null
           : Number(body.maxValue),
+      prefix: typeof body.prefix === "string" ? body.prefix : undefined,
     });
     return NextResponse.json(numeral);
   } catch (error: unknown) {

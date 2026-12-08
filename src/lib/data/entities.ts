@@ -488,10 +488,11 @@ export async function getFiscalNumerals(): Promise<FiscalNumeral[]> {
   return (data ?? []).map(mapFiscalNumeral);
 }
 
-/** Los e-CF son secuencias locales: se crean solas, desde 1, sin tope. */
+/** E31, E32 y la factura normal (FAC-) son secuencias locales: se crean solas, desde 1, sin tope. */
 const PREFIJO_ELECTRONICO: Record<string, string> = {
   TAX_CREDIT_ELECTRONIC: "E31",
   CONSUMER_ELECTRONIC: "E32",
+  NORMAL: "FAC-",
 };
 
 async function crearSecuenciaElectronica(
@@ -538,8 +539,16 @@ export async function updateFiscalNumeral(params: {
   type: string;
   nextValue: number;
   maxValue: number | null;
+  prefix?: string;
 }): Promise<FiscalNumeral> {
   const { type, nextValue, maxValue } = params;
+  const prefix = params.prefix?.trim();
+  if (prefix !== undefined && !/^[A-Za-z0-9-]{1,10}$/.test(prefix)) {
+    throw Object.assign(
+      new Error("El prefijo debe tener de 1 a 10 letras, números o guiones."),
+      { statusCode: 400, error: "Secuencia fiscal inválida" },
+    );
+  }
   const entero = (n: number) => Number.isSafeInteger(n) && n >= 1;
   if (!entero(nextValue) || (maxValue !== null && !entero(maxValue))) {
     throw Object.assign(
@@ -559,6 +568,7 @@ export async function updateFiscalNumeral(params: {
     .update({
       next_value: nextValue,
       max_value: maxValue,
+      ...(prefix ? { prefix } : {}),
       updated_at: new Date().toISOString(),
     })
     .eq("type", type)

@@ -36,7 +36,9 @@ import {
   estadoPlanDe,
   textoCuotaDelMes,
   textoNoCalculable,
+  totalesPorMoneda,
 } from "@/src/lib/locales/receivables";
+import { moneyIn } from "@/src/lib/format";
 import { leerPlanes } from "@/src/lib/locales/planes";
 
 const normalizar = (t: unknown) =>
@@ -73,6 +75,7 @@ export function LocalesSection({
     cuentas: cuentasAtraso,
     planes,
     planesError,
+    estado: estadoCuentas,
     reintentar: recargarAtraso,
   } = useCuentasLocales(uniqueId);
 
@@ -387,6 +390,14 @@ export function LocalesSection({
   const cuenta = (estado: string) =>
     filtered.filter((l) => l.data?.status === estado).length;
 
+  // Todo el proyecto (locales vendidos), no la lista filtrada.
+  const totales = totalesPorMoneda(cuentasAtraso);
+  const montos = [
+    ["Total vendido", "valor"],
+    ["Cobrado", "cobrado"],
+    ["Pendiente por cobrar", "pendiente"],
+  ] as const;
+
   return (
     <>
       <div className="space-y-4">
@@ -439,6 +450,48 @@ export function LocalesSection({
               <p className="tabular mt-2 font-display text-[1.75rem] font-semibold leading-none tracking-[-0.02em] text-ink">
                 {cuenta(estado)}
               </p>
+            </div>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          {montos.map(([label, campo]) => (
+            <div
+              key={campo}
+              className="rounded-[12px] border border-rule bg-paper p-4"
+            >
+              <p className="eyebrow truncate">{label}</p>
+              {estadoCuentas === "cargando" ? (
+                <p className="tabular mt-2 font-display text-[1.75rem] font-semibold leading-none text-ink-3">
+                  …
+                </p>
+              ) : estadoCuentas === "error" ? (
+                <p className="tabular mt-2 font-display text-[1.75rem] font-semibold leading-none text-ink-3">
+                  —
+                </p>
+              ) : totales.length === 0 ? (
+                <p className="tabular mt-2 font-display text-[1.75rem] font-semibold leading-none tracking-[-0.02em] text-ink">
+                  {moneyIn(0, "USD")}
+                </p>
+              ) : (
+                totales.map((t, i) => (
+                  <div key={t.moneda} className={i > 0 ? "mt-1.5" : "mt-2"}>
+                    <p
+                      className={cn(
+                        "tabular font-display font-semibold leading-none tracking-[-0.02em] text-ink",
+                        i === 0 ? "text-[1.75rem]" : "text-[1.125rem]",
+                      )}
+                    >
+                      {moneyIn(t[campo], t.moneda)}
+                    </p>
+                    {campo === "cobrado" && t.valor > 0 && (
+                      <p className="mt-1 text-[0.75rem] text-ink-3">
+                        {Math.round((t.cobrado / t.valor) * 100)}% del vendido
+                      </p>
+                    )}
+                  </div>
+                ))
+              )}
             </div>
           ))}
         </div>

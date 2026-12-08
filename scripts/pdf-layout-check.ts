@@ -345,6 +345,14 @@ function variantesDoc(): Variante[] {
         nombre: "factura-venta",
         datos: docDatos({
           elements: [el(1, { description: DESC_159517 })],
+          rec: { type: "INVOICE", isSell: 1, taxId: "FAC-0000159" },
+          extra: { isSell: true, documentType: "QUOTE" },
+        }),
+      },
+      {
+        nombre: "factura-historica-b01",
+        datos: docDatos({
+          elements: [el(1, { description: DESC_159517 })],
           rec: { type: "INVOICE", isSell: 1, taxId: "B0100000159" },
           extra: { isSell: true, documentType: "QUOTE" },
         }),

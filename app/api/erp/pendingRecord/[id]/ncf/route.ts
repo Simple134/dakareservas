@@ -3,7 +3,7 @@ import { assignFiscalNumeral } from "@/src/lib/data/records";
 import { requireAdmin } from "@/src/lib/erp/requireAdmin";
 import type { ErpApiError } from "@/src/types/erp";
 
-/** Asigna el siguiente NCF (B01, o E31/E32 con `type`) a una factura de venta que no tiene. */
+/** Asigna el siguiente NCF (FAC-, o E31/E32 con `type`) a una factura de venta que no tiene. */
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
@@ -18,9 +18,9 @@ export async function POST(
 
   try {
     const body = await request.json().catch(() => ({}));
-    const type = body?.type ?? "TAX_CREDIT";
+    const type = body?.type ?? "NORMAL";
     if (
-      !["TAX_CREDIT", "TAX_CREDIT_ELECTRONIC", "CONSUMER_ELECTRONIC"].includes(
+      !["NORMAL", "TAX_CREDIT_ELECTRONIC", "CONSUMER_ELECTRONIC"].includes(
         type,
       )
     ) {

@@ -116,8 +116,12 @@ interface InvoiceDisplay {
  * escritorio y otra en la tarjeta de móvil— con seis botones duplicados en
  * cada sitio. Al extraerla, añadir o quitar una acción se hace una sola vez.
  */
-type TipoNcf = "TAX_CREDIT" | "TAX_CREDIT_ELECTRONIC" | "CONSUMER_ELECTRONIC";
+type TipoNcf =
+  | "NORMAL"
+  | "TAX_CREDIT"
+  | "TAX_CREDIT_ELECTRONIC" | "CONSUMER_ELECTRONIC";
 const NOMBRE_NCF: Record<TipoNcf, string> = {
+  NORMAL: "Normal (FAC-)",
   TAX_CREDIT: "B01 · Crédito fiscal",
   TAX_CREDIT_ELECTRONIC: "E31 · Crédito fiscal electrónico",
   CONSUMER_ELECTRONIC: "E32 · Consumo electrónico",

@@ -194,7 +194,7 @@ export function ConvertModal({
             type="text"
             value={reference}
             onChange={(e) => setReference(e.target.value)}
-            placeholder="Ej: NCF-B0100000001"
+            placeholder="Ej: FAC-0000001 o E310000000001"
             className="h-10 w-full rounded-[8px] border border-rule-strong bg-paper px-3 text-[0.8125rem] text-ink placeholder:text-ink-3 transition-colors duration-[120ms] hover:border-ink-3 focus:border-gold focus:outline-2 focus:outline-offset-[-1px] focus:outline-gold"
           />
         </div>

@@ -425,8 +425,8 @@ export interface RecordPayload {
   elements: RecordElementInput[];
   notes?: string;
   salesTaxRate?: number;
-  /** Secuencia del comprobante; sin valor es B01 (TAX_CREDIT). */
-  ncfType?: "TAX_CREDIT" | "TAX_CREDIT_ELECTRONIC" | "CONSUMER_ELECTRONIC";
+  /** Secuencia del comprobante; sin valor es NORMAL (FAC-, interna sin valor fiscal). */
+  ncfType?: "NORMAL" | "TAX_CREDIT_ELECTRONIC" | "CONSUMER_ELECTRONIC";
   /** RNC o cédula del cliente en esta factura; va en metadata.clientTaxId. */
   clientTaxId?: string;
 }
@@ -861,7 +861,8 @@ export type FiscalNumeralType =
   | "CREDIT_NOTE"
   | "TAX_CREDIT_ELECTRONIC"
   | "CONSUMER_ELECTRONIC"
-  | "SPECIAL_REGIME";
+  | "SPECIAL_REGIME"
+  | "NORMAL";
 
 /** Secuencia de comprobantes fiscales (NCF) autorizada por la DGII. */
 export interface FiscalNumeral {

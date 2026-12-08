@@ -98,6 +98,7 @@ const NCF: Record<FiscalNumeralType, string> = {
   GOVERNMENT: "Gubernamental",
   TAX_CREDIT_ELECTRONIC: "E31 · Crédito fiscal electrónico",
   CONSUMER_ELECTRONIC: "E32 · Consumo electrónico",
+  NORMAL: "Factura normal",
 };
 
 const POCOS_NCF = 100;

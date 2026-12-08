@@ -41,7 +41,7 @@ const limpiar = (texto: string) =>
     .replace(/ \(\d+\)$/, "")
     .trim();
 
-const SEPARADOR = / · /;
+const SEPARADOR = / ·(?: |$)/;
 
 /**
  * Id de la categoría a la que apunta el comentario de una línea, o null.

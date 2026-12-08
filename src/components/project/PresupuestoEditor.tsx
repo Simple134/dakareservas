@@ -262,6 +262,17 @@ export function PresupuestoEditor({
     });
   };
 
+  /** Sin índice agrega al final; con índice, justo después de esa zona. */
+  const agregarZona = (despuesDe = value.zonas.length - 1) => {
+    const zonas = [...value.zonas];
+    zonas.splice(despuesDe + 1, 0, {
+      id: nuevoId("z"),
+      nombre: "Nueva zona",
+      partidas: [],
+    });
+    onChange({ ...value, zonas });
+  };
+
   const cambiarIndirecto = (id: string, cambio: Partial<CostoIndirecto>) =>
     onChange({
       ...value,
@@ -295,7 +306,7 @@ export function PresupuestoEditor({
         directos={calc.directos}
         indirectos={calc.totalIndirectos}
       />
-      {value.zonas.map((zona) => (
+      {value.zonas.map((zona, indiceZona) => (
         <section
           key={zona.id}
           className="overflow-hidden rounded-[12px] border border-rule bg-paper"
@@ -500,6 +511,14 @@ export function PresupuestoEditor({
                   Importar partidas a esta zona
                 </Button>
               )}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => agregarZona(indiceZona)}
+              >
+                <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+                Agregar zona
+              </Button>
             </div>
           )}
         </section>
@@ -510,15 +529,7 @@ export function PresupuestoEditor({
           <Button
             variant="outline"
             size="sm"
-            onClick={() =>
-              onChange({
-                ...value,
-                zonas: [
-                  ...value.zonas,
-                  { id: nuevoId("z"), nombre: "Nueva zona", partidas: [] },
-                ],
-              })
-            }
+            onClick={() => agregarZona()}
           >
             <Plus className="h-3.5 w-3.5" strokeWidth={2} />
             Agregar zona
