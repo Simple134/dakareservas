@@ -1,11 +1,19 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   CuentaCorrienteModule,
   type CuentaCorrienteModuleProps,
   type CuentaRow,
+  type FiltroPlan,
 } from "./CuentaCorrienteModule";
+import { AlertaAtraso } from "@/src/components/projects/AlertaAtraso";
+import {
+  avisosDeCuenta,
+  estadoPlanDe,
+  textoCuotaDelMes,
+  textoNoCalculable,
+} from "@/src/lib/locales/receivables";
 import { generateCuentasPorCobrarPDF } from "@/lib/generateCuentasPorCobrarPDF";
 import { useCuentasLocales } from "@/src/hooks/useCuentasLocales";
 
@@ -30,7 +38,9 @@ export function CuentasPorCobrarModule({
   budgetCategories,
   onChanged,
 }: CuentasPorCobrarModuleProps) {
-  const { cuentas, estado, reintentar } = useCuentasLocales(uniqueId);
+  const { cuentas, planesError, estado, reintentar } =
+    useCuentasLocales(uniqueId);
+  const [filtroPlan, setFiltroPlan] = useState<FiltroPlan>("todos");
 
   // Un local vendido es una factura más: entra en la misma tabla y totales.
   const filasLocales: CuentaRow[] = useMemo(
@@ -48,11 +58,12 @@ export function CuentasPorCobrarModule({
         balancePendiente: c.pendiente,
         moneda: c.moneda,
         localId: c.localId,
-        estadoPlan: !c.atraso
-          ? ("sinPlan" as const)
-          : c.atraso.enAtraso
-            ? ("atraso" as const)
-            : ("alDia" as const),
+        estadoPlan: estadoPlanDe(c),
+        motivoNoCalculable: c.atrasoNoCalculable
+          ? textoNoCalculable[c.atrasoNoCalculable]
+          : undefined,
+        avisosPlan: avisosDeCuenta(c),
+        pendienteMes: textoCuotaDelMes(c) ?? undefined,
         diasAtraso: c.atraso?.diasAtraso,
         montoAtrasado: c.atraso?.montoAtrasado,
       })),
@@ -60,24 +71,36 @@ export function CuentasPorCobrarModule({
   );
 
   return (
-    <CuentaCorrienteModule
-      projectId={projectId}
-      projectName={projectName}
-      isSell
-      labels={{
-        total: "Total facturado",
-        aplicado: "Cobrado",
-        pendiente: "Pendiente por cobrar",
-        vacio: "No hay facturas de venta ni locales vendidos en este proyecto.",
-        tabla: "Detalle de cuenta por cobrar",
-      }}
-      onDownloadPDF={generateCuentasPorCobrarPDF}
-      extraRows={filasLocales}
-      extraEstado={estado}
-      onRetryExtra={reintentar}
-      onVerLocal={onVerLocal}
-      budgetCategories={budgetCategories}
-      onChanged={onChanged}
-    />
+    <div className="space-y-4">
+      {estado === "listo" && (
+        <AlertaAtraso
+          planesError={planesError}
+          cuentas={cuentas}
+          onVerAtrasados={() => setFiltroPlan("atraso")}
+        />
+      )}
+      <CuentaCorrienteModule
+        projectId={projectId}
+        projectName={projectName}
+        isSell
+        labels={{
+          total: "Total facturado",
+          aplicado: "Cobrado",
+          pendiente: "Pendiente por cobrar",
+          vacio:
+            "No hay facturas de venta ni locales vendidos en este proyecto.",
+          tabla: "Detalle de cuenta por cobrar",
+        }}
+        onDownloadPDF={generateCuentasPorCobrarPDF}
+        extraRows={filasLocales}
+        extraEstado={estado}
+        onRetryExtra={reintentar}
+        onVerLocal={onVerLocal}
+        budgetCategories={budgetCategories}
+        onChanged={onChanged}
+        filtroPlan={filtroPlan}
+        onFiltroPlanChange={setFiltroPlan}
+      />
+    </div>
   );
 }

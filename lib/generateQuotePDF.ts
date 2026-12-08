@@ -333,6 +333,43 @@ export async function construirQuotePDF(data: QuotePDFData) {
     flujo.y -= 5;
   });
 
+  // Observaciones de la cotización, paginadas por su altura real.
+  if (quote.notes?.trim()) {
+    const notaPagina = (f: Flujo) => {
+      page = pdfDoc.addPage([612, 792]);
+      f.page = page;
+      f.y = height - margin;
+    };
+    if (flujo.y - 40 < minY) notaPagina(flujo);
+    flujo.page = page;
+    dibujarAjustado(page, "Observaciones", {
+      x: margin,
+      y: flujo.y,
+      width: right - margin,
+      font: fontBold,
+      size: 9,
+    });
+    flujo.y -= 12;
+    dibujarFila(
+      flujo,
+      [
+        celdaEnvuelta(quote.notes, {
+          font,
+          size: 9,
+          x: margin,
+          width: right - margin,
+        }),
+      ],
+      {
+        lineHeight: 11,
+        minY,
+        paginaY: height - margin,
+        nuevaPagina: notaPagina,
+      },
+    );
+    flujo.y -= 10;
+  }
+
   // Totales y firmas: se calculan primero cuántas filas hay para saber si
   // el bloque entero cabe en lo que queda de la página.
   const is2PercentRetention =

@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { useErp } from "@/src/context/ErpContext";
 import { Division, PendingRecord } from "@/src/types/erp";
 import { aPesos } from "@/src/lib/locales/moneda";
+import { esVigente } from "@/src/lib/presupuesto/avance";
 
 /* Único lugar donde se derivan las cifras del dashboard.
  *
@@ -18,9 +19,9 @@ export type ProjectSummary = {
   client: string | null;
   location: string | null;
   status: "planning" | "execution" | "completed";
-  /** metadata.budget de la división. */
+  /** Presupuesto en pesos: la suma de las partidas guardadas, o metadata.budget si no hay. */
   budget: number;
-  /** Compras registradas contra el proyecto. */
+  /** Compras del proyecto, netas de impuestos, en pesos. */
   spent: number;
   /** Ventas facturadas al cliente del proyecto. */
   invoiced: number;
@@ -28,11 +29,8 @@ export type ProjectSummary = {
   collected: number;
   /* collected / budget, acotado a 100. `null` si no hay presupuesto.
    *
-   * El presupuesto de un proyecto aquí es lo que se le va a facturar al
-   * cliente, no el coste previsto: BudgetModule y la barra de progreso de la
-   * ficha ya miden el avance como cobrado ÷ presupuesto. La primera versión de
-   * este hook lo medía contra las compras, y el mismo proyecto mostraba dos
-   * porcentajes distintos según la pantalla. */
+   * Solo queda por compatibilidad: la ficha y la pestaña Presupuesto miden el
+   * avance como gastado (`spent`) ÷ presupuesto, no con este campo. */
   consumption: number | null;
   invoiceCount: number;
 };
@@ -142,8 +140,9 @@ export function useDashboardMetrics(): DashboardMetrics {
         if (esVenta) {
           a.invoiced += aPesos(item.amount, item.currency);
           a.collected += aPesos(item.paid, item.currency);
-        } else {
-          a.spent += aPesos(item.amount, item.currency);
+        } else if (esVigente(item)) {
+          // Mismo filtro que el avance por partida: sin anuladas ni cotizaciones.
+          a.spent += aPesos(item.subTotal, item.currency);
         }
       }
     }
@@ -152,7 +151,20 @@ export function useDashboardMetrics(): DashboardMetrics {
       .filter((d) => (d.type as string) === "PROJECT")
       .map((d) => {
         const meta = leerMetadata(d);
-        const budget = Number(meta.budget) || 0;
+        // En pesos y con el mismo origen que el KPI del proyecto: las categorías
+        // si tiene presupuesto por partidas, o metadata.budget en los heredados.
+        const moneda = (meta.presupuesto as { moneda?: string } | undefined)
+          ?.moneda;
+        const categorias =
+          meta.presupuesto && Array.isArray(meta.budgetCategories)
+            ? (meta.budgetCategories as { amount?: unknown }[])
+            : [];
+        const budget = categorias.length
+          ? categorias.reduce(
+              (s, c) => s + aPesos(Number(c.amount) || 0, moneda),
+              0,
+            )
+          : aPesos(Number(meta.budget) || 0, moneda);
         const a = porDivision.get(d.id) ?? {
           spent: 0,
           invoiced: 0,

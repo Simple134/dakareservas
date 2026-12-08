@@ -5,9 +5,16 @@ import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
 import { NativeSelect } from "@/src/components/ui/native-select";
 import { ModalSection } from "@/src/components/ui/modal";
+import { NotaIndicador } from "@/src/components/ui/nota-indicador";
+import {
+  avisosDeCuenta,
+  estadoPlanDe,
+  textoCuotaDelMes,
+  textoNoCalculable,
+  type CuentaLocal,
+} from "@/src/lib/locales/receivables";
 import {
   fechasDeCuotas,
-  type Atraso,
   type Frecuencia,
   type PlanGuardado,
 } from "@/src/lib/locales/atraso";
@@ -26,8 +33,8 @@ interface Props {
   localId: number;
   moneda: Moneda;
   plan: PlanGuardado | null;
-  /** Estado ya calculado en `cuentasPorCobrarDeLocales`; no se recalcula aquí. */
-  atraso: Atraso | null;
+  /** Cuenta ya calculada en `cuentasPorCobrarDeLocales`; el atraso no se recalcula aquí. */
+  cuenta: CuentaLocal | null;
   /** Falta la migración o no se pudo leer: el editor no puede guardar. */
   onCambio: () => void;
 }
@@ -54,15 +61,19 @@ export function PlanDePagoEditor({
   localId,
   moneda,
   plan,
-  atraso,
+  cuenta,
   onCambio,
 }: Props) {
+  const atraso = cuenta?.atraso ?? null;
+  const estado = cuenta ? estadoPlanDe(cuenta) : null;
+  const avisos = cuenta ? avisosDeCuenta(cuenta) : [];
   const [monto, setMonto] = useState(plan ? String(plan.amount) : "");
   const [frecuencia, setFrecuencia] = useState<Frecuencia>(
     plan?.frequency ?? "mensual",
   );
   const [inicio, setInicio] = useState(plan?.start_date ?? "");
   const [fin, setFin] = useState(plan?.end_date ?? "");
+  const [notas, setNotas] = useState(plan?.notes ?? "");
   const [avisar, setAvisar] = useState(plan?.notify_client ?? true);
   const [ocupado, setOcupado] = useState(false);
   const [error, setError] = useState("");
@@ -98,6 +109,7 @@ export function PlanDePagoEditor({
         start_date: inicio,
         end_date: fin,
         notify_client: avisar,
+        notes: notas.trim() || null,
       });
       onCambio();
     } catch (e) {
@@ -129,32 +141,96 @@ export function PlanDePagoEditor({
       description="Cuota recurrente que el cliente se comprometió a pagar. Si se atrasa, el local sale en rojo."
     >
       <div className="rounded-[8px] border border-rule bg-paper-2 p-4 space-y-4">
-        {plan &&
-          (atraso?.enAtraso ? (
-            <p
-              role="status"
-              className="rounded-[8px] border-l-2 border-l-red-600 bg-red-50 px-3 py-2 text-[0.8125rem] font-medium text-red-700"
-            >
-              En atraso: {importe(atraso.montoAtrasado, moneda)} ·{" "}
-              {atraso.diasAtraso} {atraso.diasAtraso === 1 ? "día" : "días"} (
-              {atraso.cuotasAtrasadas}{" "}
-              {atraso.cuotasAtrasadas === 1 ? "cuota" : "cuotas"})
-            </p>
-          ) : atraso ? (
-            <p
-              role="status"
-              className="rounded-[8px] bg-success-soft px-3 py-2 text-[0.8125rem] text-success"
-            >
-              Al día
-              {atraso.proximaCuota
-                ? ` · próxima cuota ${fechaCorta(atraso.proximaCuota)}`
-                : ""}
-            </p>
-          ) : (
-            <p className="text-[0.8125rem] text-ink-3">
-              El plan está en otra moneda que la cuenta: no se calcula atraso.
-            </p>
-          ))}
+        {plan && estado === "atraso" && atraso && (
+          <p
+            role="status"
+            className="rounded-[8px] border-l-2 border-l-red-600 bg-red-50 px-3 py-2 text-[0.8125rem] font-medium text-red-700"
+          >
+            En atraso: {importe(atraso.montoAtrasado, moneda)} ·{" "}
+            {atraso.diasAtraso} {atraso.diasAtraso === 1 ? "día" : "días"} (
+            {atraso.cuotasAtrasadas}{" "}
+            {atraso.cuotasAtrasadas === 1 ? "cuota" : "cuotas"})
+          </p>
+        )}
+        {plan && estado === "alDia" && atraso && (
+          <p
+            role="status"
+            className="rounded-[8px] bg-success-soft px-3 py-2 text-[0.8125rem] text-success"
+          >
+            Al día
+            {atraso.proximaCuota
+              ? ` · próxima cuota ${fechaCorta(atraso.proximaCuota)}`
+              : ""}
+          </p>
+        )}
+        {plan && cuenta && textoCuotaDelMes(cuenta) && (
+          <p
+            role="status"
+            className="rounded-[8px] border border-warning px-3 py-2 text-[0.8125rem] font-medium text-warning"
+          >
+            Pendiente este mes · {textoCuotaDelMes(cuenta)}
+          </p>
+        )}
+        {plan && cuenta?.atrasoNoCalculable && (
+          <p
+            role="status"
+            className="rounded-[8px] border border-warning px-3 py-2 text-[0.8125rem] text-warning"
+          >
+            No calculable: {textoNoCalculable[cuenta.atrasoNoCalculable]}.
+          </p>
+        )}
+        {!plan && (
+          <p className="text-[0.8125rem] text-ink-2">
+            Este local no tiene plan de pago: no se puede saber si está al día.
+          </p>
+        )}
+        {avisos.map((aviso) => (
+          <p
+            key={aviso}
+            role="status"
+            className="rounded-[8px] border border-warning px-3 py-2 text-[0.8125rem] text-warning"
+          >
+            {aviso}
+          </p>
+        ))}
+        {plan && atraso && !cuenta?.atrasoNoCalculable && (
+          <dl className="tabular grid grid-cols-2 gap-x-4 gap-y-1 text-[0.75rem] text-ink-2 sm:grid-cols-3">
+            <div>
+              <dt className="eyebrow">Cuotas vencidas</dt>
+              <dd className="text-ink">
+                {atraso.cuotasVencidas} de {atraso.totalCuotas}
+              </dd>
+            </div>
+            <div>
+              <dt className="eyebrow">Esperado</dt>
+              <dd className="text-ink">{importe(atraso.esperado, moneda)}</dd>
+            </div>
+            <div>
+              <dt className="eyebrow">Pagado desde el inicio</dt>
+              <dd className="text-ink">
+                {importe(atraso.pagadoDesdeInicio, moneda)}
+              </dd>
+            </div>
+            <div>
+              <dt className="eyebrow">Cuota más antigua pendiente</dt>
+              <dd className="text-ink">
+                {atraso.cuotaMasAntiguaPendiente
+                  ? fechaCorta(atraso.cuotaMasAntiguaPendiente)
+                  : "Ninguna"}
+              </dd>
+            </div>
+            <div>
+              <dt className="eyebrow">Días de atraso</dt>
+              <dd className="text-ink">{atraso.diasAtraso}</dd>
+            </div>
+          </dl>
+        )}
+        {plan?.notes && (
+          <p className="flex items-center gap-1 text-[0.75rem] text-ink-2">
+            Notas del plan
+            <NotaIndicador nota={plan.notes} titulo="Notas del plan" />
+          </p>
+        )}
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Campo label={`Monto de la cuota (${moneda})`}>
@@ -185,14 +261,19 @@ export function PlanDePagoEditor({
               </NativeSelect>
             )}
           </Campo>
-          <Campo label="Primera cuota">
+          <Campo label="Fecha de la primera cuota">
             {(id) => (
-              <Input
-                id={id}
-                type="date"
-                value={inicio}
-                onChange={(e) => setInicio(e.target.value)}
-              />
+              <>
+                <Input
+                  id={id}
+                  type="date"
+                  value={inicio}
+                  onChange={(e) => setInicio(e.target.value)}
+                />
+                <p className="mt-1 text-[0.75rem] text-ink-3">
+                  Los pagos anteriores a esta fecha no cuentan para el atraso.
+                </p>
+              </>
             )}
           </Campo>
           <Campo label="Fecha final">
@@ -206,6 +287,17 @@ export function PlanDePagoEditor({
             )}
           </Campo>
         </div>
+
+        <Campo label="Notas del plan (opcional)">
+          {(id) => (
+            <Input
+              id={id}
+              value={notas}
+              maxLength={500}
+              onChange={(e) => setNotas(e.target.value)}
+            />
+          )}
+        </Campo>
 
         <label className="flex items-center gap-2 text-[0.8125rem] text-ink">
           <input

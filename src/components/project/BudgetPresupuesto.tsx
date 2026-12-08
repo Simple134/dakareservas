@@ -7,13 +7,20 @@ import { PresupuestoEditor } from "@/src/components/project/PresupuestoEditor";
 import { PresupuestoResumen } from "@/src/components/project/PresupuestoResumen";
 import { Button } from "@/src/components/ui/button";
 import { Switch } from "@/src/components/ui/switch";
+import { ResumenEjecucionTarjetas } from "@/src/components/project/EjecucionPresupuesto";
 import {
+  anexarPartidasAZona,
   anexarPresupuesto,
   calcularPresupuesto,
   categoriasDesdePresupuesto,
   PREFIJO_CATEGORIA,
 } from "@/src/lib/presupuesto/calculo";
-import type { Avance } from "@/src/lib/presupuesto/avance";
+import {
+  importesPorCategoria,
+  resumenEjecucion,
+  type Avance,
+} from "@/src/lib/presupuesto/avance";
+import { TASA_USD_DOP } from "@/src/lib/locales/moneda";
 import { importarPresupuesto } from "@/src/lib/presupuesto/client";
 import { money } from "@/src/lib/format";
 import type {
@@ -70,12 +77,31 @@ export function BudgetPresupuesto({
   const totalExtras = extras.reduce((s, c) => s + (Number(c.amount) || 0), 0);
   const calculo = useMemo(() => calcularPresupuesto(borrador), [borrador]);
 
+  const resumen = useMemo(
+    () =>
+      avance &&
+      resumenEjecucion({
+        presupuesto: borrador,
+        total: calculo.total,
+        importes: importesPorCategoria(borrador, calculo),
+        avance,
+        extras,
+      }),
+    [avance, borrador, calculo, extras],
+  );
+
+  // Zona destino de la importación en curso; null anexa zonas e indirectos del archivo.
+  const zonaDestino = useRef<string | null>(null);
+
   const importar = async (file: File) => {
     setError(null);
+    const zona = zonaDestino.current;
     try {
       const r = await importarPresupuesto(file);
       setBorrador((actual) =>
-        anexarPresupuesto(actual ?? guardado, r.presupuesto),
+        zona
+          ? anexarPartidasAZona(actual ?? guardado, r.presupuesto, zona)
+          : anexarPresupuesto(actual ?? guardado, r.presupuesto),
       );
       setAvisos(r.avisos);
     } catch (e) {
@@ -130,8 +156,8 @@ export function BudgetPresupuesto({
             Presupuesto por partidas
           </h3>
           <p className="mt-0.5 text-[0.75rem] text-ink-2">
-            El avance de cada partida sale de las facturas de venta y de compra
-            imputadas a ella.
+            Lo ejecutado de cada partida sale de las compras imputadas a ella;
+            lo facturado y cobrado, de las ventas.
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -151,12 +177,16 @@ export function BudgetPresupuesto({
               const file = e.target.files?.[0];
               e.target.value = "";
               if (file) void importar(file);
+              else zonaDestino.current = null;
             }}
           />
           <Button
             variant="outline"
             size="sm"
-            onClick={() => archivoRef.current?.click()}
+            onClick={() => {
+              zonaDestino.current = null;
+              archivoRef.current?.click();
+            }}
             disabled={guardando}
           >
             <Upload className="mr-1.5 h-3.5 w-3.5" />
@@ -205,12 +235,28 @@ export function BudgetPresupuesto({
         </ul>
       )}
 
+      {resumen && (
+        <ResumenEjecucionTarjetas
+          resumen={resumen}
+          nota={
+            borrador.moneda === "USD"
+              ? `El presupuesto está en US$; se compara en RD$ con la tasa fija de ${TASA_USD_DOP} RD$ por US$.`
+              : undefined
+          }
+        />
+      )}
+
       {editando || detallada ? (
         <PresupuestoEditor
           value={borrador}
           onChange={setBorrador}
           readOnly={!editando}
           avance={avance}
+          extras={extras}
+          onImportarAZona={(id) => {
+            zonaDestino.current = id;
+            archivoRef.current?.click();
+          }}
         />
       ) : (
         <PresupuestoResumen presupuesto={borrador} avance={avance} />

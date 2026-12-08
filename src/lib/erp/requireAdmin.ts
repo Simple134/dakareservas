@@ -29,7 +29,7 @@ export async function requireAdmin(
     .maybeSingle();
   if (perfil?.role !== "admin") {
     return NextResponse.json(
-      { error: "Solo un administrador puede gestionar los comprobantes" },
+      { error: "Esta acción es solo para administradores" },
       { status: 403 },
     );
   }

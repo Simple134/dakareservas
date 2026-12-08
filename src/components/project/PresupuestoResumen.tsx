@@ -5,28 +5,33 @@ import {
   dinero,
   TotalesPresupuesto,
 } from "@/src/components/project/PresupuestoEditor";
+import {
+  BarraEjecucion,
+  Diferencia,
+} from "@/src/components/project/EjecucionPresupuesto";
 import type { Avance } from "@/src/lib/presupuesto/avance";
-import { calcularPresupuesto } from "@/src/lib/presupuesto/calculo";
+import {
+  calcularPresupuesto,
+  PREFIJO_CATEGORIA,
+} from "@/src/lib/presupuesto/calculo";
+import { aPesos } from "@/src/lib/locales/moneda";
 import type { Presupuesto } from "@/src/types/presupuesto";
 
 interface FilaProps {
   codigo?: string;
   nombre: string;
+  /** Importe en la moneda del presupuesto, tal como se muestra. */
   importe: number;
-  facturado: number;
-  cobrado: number;
+  /** Importe llevado a pesos, comparable con lo gastado. */
+  presupuestado: number;
   gastado: number;
 }
-
-const porcentaje = (parte: number, todo: number) =>
-  Math.min(100, Math.max(0, (parte / todo) * 100));
 
 function Fila({
   codigo,
   nombre,
   importe,
-  facturado,
-  cobrado,
+  presupuestado,
   gastado,
 }: FilaProps) {
   const titulo = codigo ? `${codigo} · ${nombre}` : nombre;
@@ -44,32 +49,11 @@ function Fila({
           {dinero(importe)}
         </span>
       </div>
-      {importe > 0 ? (
-        <>
-          <div
-            role="img"
-            aria-label={`${Math.round((facturado / importe) * 100)} % facturado, ${Math.round((cobrado / importe) * 100)} % cobrado`}
-            className="relative mt-2 h-1.5 overflow-hidden rounded-full bg-paper-3"
-          >
-            <div
-              className="absolute inset-y-0 left-0 bg-gold/30"
-              style={{ width: `${porcentaje(facturado, importe)}%` }}
-            />
-            <div
-              className="absolute inset-y-0 left-0 bg-gold"
-              style={{
-                width: `${porcentaje(Math.min(cobrado, facturado), importe)}%`,
-              }}
-            />
-          </div>
-          <p className="tabular mt-1.5 text-[0.75rem] text-ink-2">
-            {Math.round((facturado / importe) * 100)} % facturado ·{" "}
-            {dinero(cobrado)} cobrado
-            {gastado > 0 && <> · {dinero(gastado)} gastado</>}
-          </p>
-        </>
-      ) : (
-        <p className="mt-1.5 text-[0.75rem] text-ink-3">Sin importe</p>
+      <BarraEjecucion presupuestado={presupuestado} ejecutado={gastado} />
+      {(presupuestado > 0 || gastado > 0) && (
+        <div className="mt-1 flex justify-end text-[0.75rem]">
+          <Diferencia presupuestado={presupuestado} ejecutado={gastado} />
+        </div>
       )}
     </li>
   );
@@ -78,10 +62,14 @@ function Fila({
 function Grupo({
   titulo,
   subtotal,
+  presupuestado,
+  ejecutado,
   children,
 }: {
   titulo: string;
   subtotal: number;
+  presupuestado: number;
+  ejecutado: number;
   children: React.ReactNode;
 }) {
   return (
@@ -90,28 +78,18 @@ function Grupo({
         <h4 className="min-w-0 truncate text-[0.8125rem] font-semibold uppercase tracking-[0.04em] text-ink">
           {titulo}
         </h4>
-        <span className="tabular shrink-0 font-mono text-[0.8125rem] font-semibold text-ink">
-          {dinero(subtotal)}
+        <span className="flex shrink-0 flex-wrap items-baseline justify-end gap-x-4 text-[0.8125rem] font-semibold">
+          <span className="tabular font-mono text-ink">{dinero(subtotal)}</span>
+          <span className="tabular font-mono text-ink-2">
+            Ejecutado {dinero(ejecutado)}
+          </span>
+          <Diferencia presupuestado={presupuestado} ejecutado={ejecutado} />
         </span>
       </header>
       <ul className="divide-y divide-rule">{children}</ul>
     </section>
   );
 }
-
-const Leyenda = () => (
-  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[0.75rem] text-ink-2">
-    {[
-      ["Facturado", "bg-gold/30"],
-      ["Cobrado", "bg-gold"],
-    ].map(([texto, color]) => (
-      <span key={texto} className="inline-flex items-center gap-1.5">
-        <span aria-hidden className={`h-1.5 w-4 rounded-full ${color}`} />
-        {texto}
-      </span>
-    ))}
-  </div>
-);
 
 export function PresupuestoResumen({
   presupuesto,
@@ -121,11 +99,16 @@ export function PresupuestoResumen({
   avance?: Avance;
 }) {
   const calc = useMemo(() => calcularPresupuesto(presupuesto), [presupuesto]);
+  const aDop = (n: number) => aPesos(n, presupuesto.moneda);
   const avanceDe = (id: string) => ({
-    facturado: avance?.porCategoria[id]?.facturado ?? 0,
-    cobrado: avance?.porCategoria[id]?.cobrado ?? 0,
     gastado: avance?.porCategoria[id]?.gastado ?? 0,
   });
+  const gastadoEn = (ids: string[]) =>
+    ids.reduce((s, id) => s + avanceDe(id).gastado, 0);
+  const idsIndirectos = presupuesto.indirectos.map(
+    (i) => `${PREFIJO_CATEGORIA}ind-${i.id}`,
+  );
+  const sinPartida = avance?.sinPartida.gastado ?? 0;
 
   return (
     <div className="space-y-5">
@@ -133,12 +116,15 @@ export function PresupuestoResumen({
         directos={calc.directos}
         indirectos={calc.totalIndirectos}
       />
-      <Leyenda />
       {presupuesto.zonas.map((zona) => (
         <Grupo
           key={zona.id}
           titulo={zona.nombre}
           subtotal={calc.zonas[zona.id]}
+          presupuestado={aDop(calc.zonas[zona.id])}
+          ejecutado={gastadoEn(
+            zona.partidas.map((p) => `${PREFIJO_CATEGORIA}${p.id}`),
+          )}
         >
           {zona.partidas.map((p) => (
             <Fila
@@ -146,7 +132,8 @@ export function PresupuestoResumen({
               codigo={p.codigo}
               nombre={p.descripcion}
               importe={calc.partidas[p.id] ?? 0}
-              {...avanceDe(`pres-${p.id}`)}
+              presupuestado={aDop(calc.partidas[p.id] ?? 0)}
+              {...avanceDe(`${PREFIJO_CATEGORIA}${p.id}`)}
             />
           ))}
           {zona.partidas.length === 0 && (
@@ -156,16 +143,35 @@ export function PresupuestoResumen({
           )}
         </Grupo>
       ))}
-      <Grupo titulo="Costos indirectos" subtotal={calc.totalIndirectos}>
+      <Grupo
+        titulo="Costos indirectos"
+        subtotal={calc.totalIndirectos}
+        presupuestado={aDop(calc.totalIndirectos)}
+        ejecutado={gastadoEn(idsIndirectos)}
+      >
         {presupuesto.indirectos.map((ind) => (
           <Fila
             key={ind.id}
             nombre={`${ind.nombre} (${ind.porcentaje} %)`}
             importe={calc.indirectos[ind.id] ?? 0}
-            {...avanceDe(`pres-ind-${ind.id}`)}
+            presupuestado={aDop(calc.indirectos[ind.id] ?? 0)}
+            {...avanceDe(`${PREFIJO_CATEGORIA}ind-${ind.id}`)}
           />
         ))}
       </Grupo>
+      {sinPartida > 0 && (
+        <Grupo
+          titulo="Gastos sin partida"
+          subtotal={0}
+          presupuestado={0}
+          ejecutado={sinPartida}
+        >
+          <li className="px-4 py-3 text-[0.8125rem] text-ink-2">
+            Compras del proyecto cuyo comentario no corresponde a ninguna
+            partida. Cuentan como pérdida hasta que se ligan a una.
+          </li>
+        </Grupo>
+      )}
     </div>
   );
 }

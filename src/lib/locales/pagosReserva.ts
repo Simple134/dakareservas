@@ -1,4 +1,5 @@
 import type { AppData } from "@/src/types/erp";
+import { fetchAdmin } from "@/src/lib/locales/fetchAdmin";
 
 /** Estado con el que se archiva un pago de reserva: ningún cálculo lo cuenta como aprobado. */
 export const ESTADO_ELIMINADO = "deleted";
@@ -10,7 +11,7 @@ async function actualizarPago(
   pago: AppData,
   cambios: Record<string, unknown>,
 ): Promise<AppData> {
-  const res = await fetch("/api/erp/appData", {
+  const res = await fetchAdmin("/api/erp/appData", {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({

@@ -29,7 +29,8 @@ export function calcularPresupuesto(p: Presupuesto): PresupuestoCalculado {
   for (const zona of p.zonas) {
     let subtotal = 0;
     for (const partida of zona.partidas) {
-      const importe = partida.importeFijo ??
+      const importe =
+        partida.importeFijo ??
         redondeo2(partida.cantidad * partida.precioUnitario);
       partidas[partida.id] = importe;
       subtotal += importe;
@@ -167,6 +168,30 @@ export function anexarPresupuesto(
             : (idFinal.get(ind.base) ?? "directos"),
       });
     }
+  }
+  return resultado;
+}
+
+/** Anexa todas las partidas del presupuesto importado a una zona existente, ignorando sus zonas e indirectos. */
+export function anexarPartidasAZona(
+  base: Presupuesto,
+  nuevo: Presupuesto,
+  zonaId: string,
+): Presupuesto {
+  const zonas = base.zonas.map((z) => ({ ...z, partidas: [...z.partidas] }));
+  const destino = zonas.find((z) => z.id === zonaId);
+  if (!destino) return base;
+  const resultado: Presupuesto = { ...base, zonas };
+  for (const partida of nuevo.zonas.flatMap((z) => z.partidas)) {
+    const usado = zonas.some((z) =>
+      z.partidas.some(
+        (x) => normalizar(x.codigo) === normalizar(partida.codigo),
+      ),
+    );
+    destino.partidas.push({
+      ...partida,
+      codigo: usado ? siguienteCodigo(resultado) : partida.codigo,
+    });
   }
   return resultado;
 }

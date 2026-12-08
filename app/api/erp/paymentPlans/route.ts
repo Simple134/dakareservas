@@ -4,7 +4,12 @@ import {
   ContabilidadError,
   ModuloNoInstaladoError,
 } from "@/src/lib/data/accounting";
-import { deletePlan, listPlans, upsertPlan } from "@/src/lib/data/paymentPlans";
+import {
+  deletePlan,
+  listPlans,
+  localesAmbiguosDeProyectos,
+  upsertPlan,
+} from "@/src/lib/data/paymentPlans";
 
 function errorDe(error: unknown, contexto: string) {
   if (error instanceof ModuloNoInstaladoError) {
@@ -30,11 +35,16 @@ export async function GET(request: NextRequest) {
   const rechazo = await requireAdmin(request);
   if (rechazo) return rechazo;
   try {
-    return NextResponse.json({ installed: true, plans: await listPlans() });
+    const plans = await listPlans();
+    return NextResponse.json({
+      installed: true,
+      plans,
+      ambiguos: await localesAmbiguosDeProyectos(),
+    });
   } catch (error: unknown) {
     // Sin la migración la pantalla sigue funcionando: todo queda "sin plan".
     if (error instanceof ModuloNoInstaladoError) {
-      return NextResponse.json({ installed: false, plans: [] });
+      return NextResponse.json({ installed: false, plans: [], ambiguos: [] });
     }
     return errorDe(error, "cargar los planes de pago");
   }

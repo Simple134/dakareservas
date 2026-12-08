@@ -31,8 +31,14 @@ import { leerAppDataTipo } from "@/src/lib/locales/fetch";
 import { TASA_USD_DOP, cobradoEnLocales } from "@/src/lib/locales/receivables";
 import { aPesos } from "@/src/lib/locales/moneda";
 import { Division, DivisionWithBalance, InvoiceItem } from "@/src/types/erp";
-import type { Presupuesto, CategoriaPresupuesto } from "@/src/types/presupuesto";
-import { avancePorPartida } from "@/src/lib/presupuesto/avance";
+import type {
+  Presupuesto,
+  CategoriaPresupuesto,
+} from "@/src/types/presupuesto";
+import {
+  avancePorPartida,
+  resumenEjecucion,
+} from "@/src/lib/presupuesto/avance";
 import { PersonnelModule } from "@/src/components/project/PersonnelModule";
 import { LocalesSection } from "@/src/components/projects/LocalesSection";
 import { ClientesSection } from "@/src/components/projects/ClientesSection";
@@ -238,10 +244,12 @@ export function ProjectContent({
         return null;
       }
     };
-    void Promise.all([cargar(true), cargar(false)]).then(([ventas, compras]) => {
-      if (ventas) setSalesInvoices(ventas);
-      if (compras) setPurchaseInvoices(compras);
-    });
+    void Promise.all([cargar(true), cargar(false)]).then(
+      ([ventas, compras]) => {
+        if (ventas) setSalesInvoices(ventas);
+        if (compras) setPurchaseInvoices(compras);
+      },
+    );
   }, [division?.id, financeRefreshKey, selectedSection]);
 
   // Estado unificado para manejar todos los documentos
@@ -327,10 +335,36 @@ export function ProjectContent({
     );
   }
 
+  // Mismo cálculo que el encabezado de la pestaña Presupuesto: gastado, no cobrado.
+  const ejecucion = resumenEjecucion({
+    presupuesto: {
+      moneda:
+        (
+          division?.metadata?.presupuesto as
+            { moneda?: "DOP" | "USD" } | undefined
+        )?.moneda ?? "DOP",
+    },
+    // Con partidas, el total sale de las categorías derivadas. Proyecto heredado
+    // sin partidas: metadata.budget es el presupuesto, igual que en su pestaña.
+    ...(division?.metadata?.presupuesto
+      ? {
+          total: 0,
+          importes: {},
+          extras: project.budgetCategories as unknown as CategoriaPresupuesto[],
+        }
+      : {
+          total: project.totalBudget,
+          importes: Object.fromEntries(
+            project.budgetCategories.map((c) => [c.id, Number(c.amount) || 0]),
+          ),
+        }),
+    avance: avancePartidas,
+  });
   const avance =
-    project.totalBudget > 0
-      ? Math.min(100, (totalExecuted / project.totalBudget) * 100)
+    ejecucion.presupuestado > 0
+      ? (ejecucion.ejecutado / ejecucion.presupuestado) * 100
       : null;
+  const excedido = avance !== null && avance > 100;
 
   return (
     <>
@@ -408,10 +442,13 @@ export function ProjectContent({
           <KPICard
             kpi={{
               title: "Presupuesto",
-              value: project.totalBudget > 0 ? money(project.totalBudget) : "—",
+              value:
+                ejecucion.presupuestado > 0
+                  ? money(ejecucion.presupuestado)
+                  : "—",
               icon: "Wallet",
               hint:
-                project.totalBudget > 0
+                ejecucion.presupuestado > 0
                   ? `${project.budgetCategories.filter((c) => !c.id?.startsWith("pres-ind-")).length} partidas`
                   : "Sin presupuesto registrado",
             }}
@@ -435,15 +472,16 @@ export function ProjectContent({
           />
           <KPICard
             kpi={{
-              title: "Avance",
+              title: "Avance ejecutado",
               value: avance === null ? "—" : percent(avance, 0),
               icon: "BarChart",
               hint:
                 avance === null
                   ? "Necesita un presupuesto para calcularse"
-                  : cobradoLocales.USD > 0
-                    ? `Cobrado sobre el presupuesto · USD a la tasa de cada pago (o RD$${TASA_USD_DOP})`
-                    : "Cobrado sobre el presupuesto",
+                  : excedido
+                    ? `Excedido por ${money(ejecucion.ejecutado - ejecucion.presupuestado)}`
+                    : `Gastado ${money(ejecucion.ejecutado)} de ${money(ejecucion.presupuestado)}`,
+              tone: excedido ? "danger" : undefined,
             }}
           />
           <KPICard
@@ -636,8 +674,7 @@ export function ProjectContent({
             budgetCategories={project?.budgetCategories}
             presupuesto={
               (division?.metadata?.presupuesto as unknown as
-                | Presupuesto
-                | undefined) ?? undefined
+                Presupuesto | undefined) ?? undefined
             }
             avance={avancePartidas}
             onCreateInvoice={async () => {

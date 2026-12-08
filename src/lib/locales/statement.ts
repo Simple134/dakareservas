@@ -1,6 +1,7 @@
 import { nombreDeLocal } from "@/src/lib/locales/nombre";
 import type { AppData } from "@/src/types/erp";
 import { cuentaDeLocal } from "@/src/lib/locales/receivables";
+import { fechaRD } from "@/src/lib/locales/atraso";
 import {
   TASA_USD_DOP,
   aplicadoEn,
@@ -70,6 +71,9 @@ export const METODOS_PAGO: { value: MetodoPago; label: string }[] = [
   { value: "cheque", label: "Cheque" },
 ];
 
+/** Recibos de pagos de la reserva, que no se pueden editar: `local.data.recibos[uuid del pago]`. */
+export type RecibosDeReserva = Record<string, string>;
+
 export interface FilaEstado {
   /** Id del pago manual; `null` en los pagos que vienen de la reserva. */
   pagoId: string | null;
@@ -90,6 +94,8 @@ export interface FilaEstado {
   /** Saldo después de este pago. */
   balance: number;
   comprobante: string | null;
+  /** uuid del pago de la reserva (clave de `local.data.recibos`); `null` en los manuales. */
+  claveReserva: string | null;
 }
 
 export interface ClienteEstado {
@@ -228,6 +234,7 @@ export function estadoDeCuentaDeLocal(
 
   type Movimiento = Omit<FilaEstado, "montoTotal" | "balance">;
 
+  const recibos = (local.data?.recibos as RecibosDeReserva | undefined) ?? {};
   const deReserva: Movimiento[] = pagos
     .filter(
       (p) =>
@@ -243,13 +250,14 @@ export function estadoDeCuentaDeLocal(
       return {
         pagoId: null,
         appDataId: p.id,
-        documento: "",
+        claveReserva: p.data?.id ? String(p.data.id) : null,
+        documento: recibos[String(p.data?.id)] ?? "",
         metodo: METODO_RESERVA[String(p.data?.payment_method)] ?? "",
         tasa: mismaMoneda ? null : TASA_USD_DOP,
         monto,
         moneda: esMoneda(p.data?.currency) ? p.data.currency : cuenta.moneda,
         descripcion: `${base} local ${localId}`,
-        fecha: String(p.data?.created_at ?? "").slice(0, 10),
+        fecha: fechaRD(String(p.data?.created_at ?? "")),
         montoAplicado: mismaMoneda
           ? monto
           : aplicadoEn(
@@ -267,6 +275,7 @@ export function estadoDeCuentaDeLocal(
   ).map((p) => ({
     pagoId: p.id,
     appDataId: null,
+    claveReserva: null,
     documento: p.documento ?? "",
     metodo: etiquetaMetodo(p),
     tasa: p.tasa ?? null,
@@ -305,17 +314,64 @@ export function estadoDeCuentaDeLocal(
   };
 }
 
-/** Siguiente número de recibo: uno más que el mayor usado en cualquier local. */
+const RECIBO_RIRD = /^RIRD-\s*(\d+)$/i;
+
+/** Todos los recibos de un local: los de sus pagos manuales y los de la reserva. */
+const recibosDe = (local: AppData): string[] => [
+  ...((local.data?.payments as LocalPayment[] | undefined) ?? []).map(
+    (p) => p.documento ?? "",
+  ),
+  ...Object.values((local.data?.recibos as RecibosDeReserva | undefined) ?? {}),
+];
+
+/** `RIRD-00000009` y `RIRD-0000009` son el mismo número; los demás se comparan en mayúsculas. */
+export const normalizarRecibo = (doc: string): string => {
+  const d = doc.trim().toUpperCase();
+  const n = d.match(RECIBO_RIRD)?.[1];
+  return n ? `${PREFIJO_RECIBO}${Number(n)}` : d;
+};
+
+/**
+ * Siguiente número de recibo: uno más que el mayor RIRD usado en cualquier
+ * local del proyecto, sin importar el relleno de ceros. Los comprobantes
+ * electrónicos (E31/E32) llevan otra numeración y no cuentan.
+ */
 export function siguienteRecibo(locales: AppData[]): string {
   let mayor = 0;
-  for (const local of locales) {
-    const pagos = (local.data?.payments as LocalPayment[] | undefined) ?? [];
-    for (const p of pagos) {
-      const n = Number(p.documento?.match(/(\d+)\s*$/)?.[1]);
+  for (const local of locales)
+    for (const doc of recibosDe(local)) {
+      const n = Number(doc.trim().match(RECIBO_RIRD)?.[1]);
       if (n > mayor) mayor = n;
     }
-  }
   return `${PREFIJO_RECIBO}${String(mayor + 1).padStart(DIGITOS_RECIBO, "0")}`;
+}
+
+/** ¿Otro pago del proyecto ya usa este recibo? `propio` es el pago que se edita. */
+export function reciboEnUso(
+  locales: AppData[],
+  doc: string,
+  propio: { filaLocal: number; pagoId?: string; clave?: string },
+): boolean {
+  const buscado = normalizarRecibo(doc);
+  if (!buscado) return false;
+  return locales.some((l) => {
+    const manuales = (l.data?.payments as LocalPayment[] | undefined) ?? [];
+    const delPropio = l.id === propio.filaLocal;
+    if (
+      manuales.some(
+        (p) =>
+          normalizarRecibo(p.documento ?? "") === buscado &&
+          !(delPropio && p.id === propio.pagoId),
+      )
+    )
+      return true;
+    return Object.entries(
+      (l.data?.recibos as RecibosDeReserva | undefined) ?? {},
+    ).some(
+      ([k, v]) =>
+        normalizarRecibo(v) === buscado && !(delPropio && k === propio.clave),
+    );
+  });
 }
 
 /** `2026-11-02` → `02/11/2026`. */

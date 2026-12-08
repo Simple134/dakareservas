@@ -10,6 +10,7 @@ const TIPOS: readonly FiscalNumeralType[] = [
   "SPECIAL_REGIME",
   "GOVERNMENT",
   "TAX_CREDIT_ELECTRONIC",
+  "CONSUMER_ELECTRONIC",
 ];
 
 export async function GET(request: NextRequest) {

@@ -349,6 +349,19 @@ function variantesDoc(): Variante[] {
           extra: { isSell: true, documentType: "QUOTE" },
         }),
       },
+      {
+        nombre: "factura-e32-con-notas",
+        datos: docDatos({
+          elements: [el(1, { description: DESC_159517 })],
+          rec: {
+            type: "INVOICE",
+            isSell: 1,
+            taxId: "E320000000001",
+            notes: `${"Pago acordado en tres cuotas, sujeto a entrega de planos. ".repeat(40)}\nLínea aparte con LEVANTAMIENTODEOFERTAPRELIMINARDEOBRASYMOVIMIENTODETIERRAS`,
+          },
+          extra: { isSell: true, documentType: "QUOTE" },
+        }),
+      },
     ],
   });
   const payB = [
@@ -941,6 +954,7 @@ function localQ(o: {
   price?: number;
   area?: number;
   sep?: number;
+  notes?: string;
 }) {
   return {
     localData: {
@@ -968,6 +982,7 @@ function localQ(o: {
       installmentAmount: 1,
       installments: o.cuotas,
     },
+    notes: o.notes,
     quotationDate: "2026-11-30",
   };
 }
@@ -1060,6 +1075,25 @@ function variantesLocal(): Variante[] {
           }),
         },
         { nombre: "sin-cuotas", datos: localQ({ cuotas: [] }) },
+      ],
+    },
+    {
+      id: "i-observaciones",
+      casos: [
+        {
+          nombre: "larga",
+          datos: localQ({
+            cuotas: [cuota(1), cuota(2)],
+            notes: `${"Entrega sujeta a firma del contrato de promesa. ".repeat(30)}\nLínea aparte con LEVANTAMIENTODEOFERTAPRELIMINARDEOBRASYMOVIMIENTODETIERRASYMAS`,
+          }),
+        },
+        {
+          nombre: "larga-con-60-cuotas",
+          datos: localQ({
+            cuotas: Array.from({ length: 60 }, (_, i) => cuota(i + 1)),
+            notes: "Nota de varias líneas. ".repeat(80),
+          }),
+        },
       ],
     },
     {

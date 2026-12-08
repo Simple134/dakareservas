@@ -10,17 +10,29 @@ async function cabeceras(): Promise<Record<string, string>> {
   };
 }
 
-/** Planes de pago; sin la migración o sin sesión devuelve vacío: todo queda "sin plan". */
+export interface PlanesYAmbiguos {
+  planes: PlanGuardado[];
+  /** Números de local vendidos en varios proyectos: su plan no se puede atribuir. */
+  ambiguos: Set<number>;
+}
+
+/**
+ * Planes de pago. Sin la migración devuelve vacío (todo "sin plan"), pero un
+ * fallo de red o de permisos lanza: no se debe leer "sin plan" ni "al día" de un error.
+ */
 export async function leerPlanes(
   signal?: AbortSignal,
-): Promise<PlanGuardado[]> {
+): Promise<PlanesYAmbiguos> {
   const res = await fetch("/api/erp/paymentPlans", {
     headers: await cabeceras(),
     signal,
   });
-  if (!res.ok) return [];
+  if (!res.ok) throw new Error(`planes ${res.status}`);
   const cuerpo = await res.json().catch(() => ({}));
-  return Array.isArray(cuerpo.plans) ? cuerpo.plans : [];
+  return {
+    planes: Array.isArray(cuerpo.plans) ? cuerpo.plans : [],
+    ambiguos: new Set((cuerpo.ambiguos ?? []).map(Number)),
+  };
 }
 
 export async function guardarPlan(
@@ -33,7 +45,7 @@ export async function guardarPlan(
     | "start_date"
     | "end_date"
     | "notify_client"
-  >,
+  > & { notes?: string | null },
 ): Promise<PlanGuardado> {
   const res = await fetch("/api/erp/paymentPlans", {
     method: "PUT",

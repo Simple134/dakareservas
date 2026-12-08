@@ -4,6 +4,7 @@ import { useState } from "react";
 import { X, Save, Loader2 } from "lucide-react";
 import { nombreDeLocal } from "@/src/lib/locales/nombre";
 import type { Moneda } from "@/src/lib/locales/moneda";
+import { fetchAdmin } from "@/src/lib/locales/fetchAdmin";
 
 export type LocalStatus = "DISPONIBLE" | "RESERVADO" | "VENDIDO" | "BLOQUEADO";
 
@@ -88,7 +89,7 @@ export function EditLocalModal({
         name: form.name.trim(),
       };
 
-      const res = await fetch("/api/erp/appData", {
+      const res = await fetchAdmin("/api/erp/appData", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

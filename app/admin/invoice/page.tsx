@@ -82,12 +82,14 @@ import {
 } from "@/src/components/dashboard/PayGroupModal";
 import { ConvertModal } from "@/src/components/dashboard/ConvertModal";
 import { useAuth } from "@/src/context/AuthContext";
+import { NotaIndicador } from "@/src/components/ui/nota-indicador";
 import { supabase } from "@/src/lib/supabase/client";
 
 interface InvoiceDisplay {
   id: string;
   beneficiaryId: number;
   invoiceNumber: string;
+  notes?: string;
   projectName: string;
   /** Partida de la factura, cuando difiere de la descripción. */
   partida?: string;
@@ -114,6 +116,13 @@ interface InvoiceDisplay {
  * escritorio y otra en la tarjeta de móvil— con seis botones duplicados en
  * cada sitio. Al extraerla, añadir o quitar una acción se hace una sola vez.
  */
+type TipoNcf = "TAX_CREDIT" | "TAX_CREDIT_ELECTRONIC" | "CONSUMER_ELECTRONIC";
+const NOMBRE_NCF: Record<TipoNcf, string> = {
+  TAX_CREDIT: "B01 · Crédito fiscal",
+  TAX_CREDIT_ELECTRONIC: "E31 · Crédito fiscal electrónico",
+  CONSUMER_ELECTRONIC: "E32 · Consumo electrónico",
+};
+
 function AccionDoc({
   label,
   onClick,
@@ -187,7 +196,7 @@ function AccionesDocumento({
   onEditar: (i: InvoiceDisplay) => void;
   onEliminar: (id: string, numero: string, tipoDoc: string) => void;
   onComprobante: (url: string, nombre?: string) => void;
-  onAsignarNcf: (i: InvoiceDisplay) => void;
+  onAsignarNcf: (i: InvoiceDisplay, type: TipoNcf) => void;
 }) {
   const faltaNcf =
     invoice.type === "sale" &&
@@ -202,12 +211,16 @@ function AccionesDocumento({
         <Download className="h-4 w-4" strokeWidth={1.75} />
       </AccionDoc>
       {!enHistorial && faltaNcf && (
-        <AccionDoc
-          label="Asignar NCF B01"
-          onClick={() => onAsignarNcf(invoice)}
-        >
-          <Receipt className="h-4 w-4" strokeWidth={1.75} />
-        </AccionDoc>
+        <MenuButton
+          label={<Receipt className="h-4 w-4" strokeWidth={1.75} />}
+          variant="ghost"
+          size="sm"
+          width="w-64"
+          options={(Object.keys(NOMBRE_NCF) as TipoNcf[]).map((t) => ({
+            label: NOMBRE_NCF[t],
+            onSelect: () => onAsignarNcf(invoice, t),
+          }))}
+        />
       )}
       {!enHistorial && (
         <>
@@ -308,6 +321,7 @@ function mapErpToInvoice(
     id: String(erpInvoice.id),
     beneficiaryId: erpInvoice.beneficiaryId,
     invoiceNumber: erpInvoice.taxId || `INV-${erpInvoice.id}`,
+    notes: erpInvoice.notes,
     hasNcf: Boolean(erpInvoice.taxId),
     projectName:
       erpInvoice.description ||
@@ -757,8 +771,7 @@ export default function InvoicesPage() {
     inv.documentType === "INVOICE" &&
     inv.dueToPay > 0;
   const elegibles = filteredInvoices.filter(puedeSeleccionar);
-  const seleccionadas =
-    seleccion.clave === claveVista ? seleccion.items : [];
+  const seleccionadas = seleccion.clave === claveVista ? seleccion.items : [];
   const idsSeleccionados = new Set(seleccionadas.map((i) => i.id));
   const enOtrasPaginas = seleccionadas.filter(
     (i) => !invoices.some((x) => x.id === i.id),
@@ -777,7 +790,10 @@ export default function InvoicesPage() {
     const enPagina = new Set(elegibles.map((i) => i.id));
     fijarSeleccion(
       marcada
-        ? [...seleccionadas, ...elegibles.filter((i) => !idsSeleccionados.has(i.id))]
+        ? [
+            ...seleccionadas,
+            ...elegibles.filter((i) => !idsSeleccionados.has(i.id)),
+          ]
         : seleccionadas.filter((i) => !enPagina.has(i.id)),
     );
   };
@@ -898,10 +914,10 @@ export default function InvoicesPage() {
     setRefreshKey((prev) => prev + 1);
   };
 
-  const handleAsignarNcf = async (invoice: InvoiceDisplay) => {
+  const handleAsignarNcf = async (invoice: InvoiceDisplay, type: TipoNcf) => {
     // Consume un número de la secuencia y no se puede deshacer.
     const seguro = window.confirm(
-      `Se asignará el siguiente NCF B01 a la factura de ${invoice.clientName ?? "este cliente"}. El número queda usado y no se puede retirar. ¿Asignarlo?`,
+      `Se asignará el siguiente comprobante ${NOMBRE_NCF[type]} a la factura de ${invoice.clientName ?? "este cliente"}. El número queda usado y no se puede retirar. ¿Asignarlo?`,
     );
     if (!seguro) return;
     try {
@@ -909,7 +925,11 @@ export default function InvoicesPage() {
       const token = data.session?.access_token;
       const res = await fetch(`/api/erp/pendingRecord/${invoice.id}/ncf`, {
         method: "POST",
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ type }),
       });
       const cuerpo = await res.json();
       if (!res.ok) throw new Error(cuerpo.error);
@@ -1097,6 +1117,8 @@ export default function InvoicesPage() {
         const errorData = await response.json().catch(() => ({}));
         throw new Error(errorData.details || "Error al convertir el documento");
       }
+      const creado = await response.json().catch(() => null);
+      if (creado?.data?.aviso) alert(creado.data.aviso);
 
       // 4. Refresh list
       setRefreshKey((prev) => prev + 1);
@@ -1563,8 +1585,12 @@ export default function InvoicesPage() {
                         />
                       )}
                       <div className="min-w-0 flex-1">
-                        <p className="tabular truncate text-[0.8125rem] font-medium text-ink">
+                        <p className="tabular flex items-center gap-1 truncate text-[0.8125rem] font-medium text-ink">
                           {invoice.invoiceNumber}
+                          <NotaIndicador
+                            nota={invoice.notes}
+                            titulo="Nota de la factura"
+                          />
                         </p>
                         <p className="truncate text-[0.75rem] text-ink-3">
                           {invoice.projectName}
@@ -1703,6 +1729,10 @@ export default function InvoicesPage() {
                         )}
                         <TableCell className="tabular text-[0.8125rem] font-medium text-ink">
                           {invoice.invoiceNumber}
+                          <NotaIndicador
+                            nota={invoice.notes}
+                            titulo="Nota de la factura"
+                          />
                         </TableCell>
                         <TableCell>
                           <Badge variant={typeBadge.variant}>
@@ -1803,7 +1833,8 @@ export default function InvoicesPage() {
               <span className="font-semibold">
                 {money(totalSeleccion)} pendiente
               </span>
-              {enOtrasPaginas > 0 && ` · ${fmtCount(enOtrasPaginas)} en otras páginas`}
+              {enOtrasPaginas > 0 &&
+                ` · ${fmtCount(enOtrasPaginas)} en otras páginas`}
             </p>
             {errorTodas && (
               <p role="alert" className="text-[0.75rem] text-danger">

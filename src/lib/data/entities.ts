@@ -472,6 +472,14 @@ const secuenciaAgotada = (n: FiscalNumeral): never => {
 };
 
 export async function getFiscalNumerals(): Promise<FiscalNumeral[]> {
+  // Así E31 y E32 aparecen en Configuración sin pasar por la base.
+  await Promise.all(
+    Object.keys(PREFIJO_ELECTRONICO).map((t) =>
+      leerFiscalNumeral(t).catch((e) =>
+        console.error(`No se pudo crear la secuencia ${t}:`, e),
+      ),
+    ),
+  );
   const { data, error } = await supabaseAdmin
     .from("fiscal_numerals")
     .select("*")
@@ -480,13 +488,43 @@ export async function getFiscalNumerals(): Promise<FiscalNumeral[]> {
   return (data ?? []).map(mapFiscalNumeral);
 }
 
-async function leerFiscalNumeral(type: string): Promise<FiscalNumeral> {
+/** Los e-CF son secuencias locales: se crean solas, desde 1, sin tope. */
+const PREFIJO_ELECTRONICO: Record<string, string> = {
+  TAX_CREDIT_ELECTRONIC: "E31",
+  CONSUMER_ELECTRONIC: "E32",
+};
+
+async function crearSecuenciaElectronica(
+  type: string,
+  nextValue = 1,
+  maxValue: number | null = null,
+) {
   const { data, error } = await supabaseAdmin
+    .from("fiscal_numerals")
+    .insert({
+      type,
+      prefix: PREFIJO_ELECTRONICO[type],
+      next_value: nextValue,
+      max_value: maxValue,
+      updated_at: new Date().toISOString(),
+    })
+    .select("*")
+    .maybeSingle();
+  if (error) fallar("crear comprobante fiscal", error);
+  return data;
+}
+
+async function leerFiscalNumeral(type: string): Promise<FiscalNumeral> {
+  const { data: existente, error } = await supabaseAdmin
     .from("fiscal_numerals")
     .select("*")
     .eq("type", type)
     .maybeSingle();
   if (error) fallar("leer comprobante fiscal", error);
+  let data = existente;
+  if (!data && PREFIJO_ELECTRONICO[type]) {
+    data = await crearSecuenciaElectronica(type);
+  }
   if (!data) {
     throw Object.assign(
       new Error(`No hay secuencia configurada para el tipo ${type}.`),
@@ -527,6 +565,11 @@ export async function updateFiscalNumeral(params: {
     .select("*")
     .maybeSingle();
   if (error) fallar("guardar comprobante fiscal", error);
+  if (!data && PREFIJO_ELECTRONICO[type]) {
+    return mapFiscalNumeral(
+      (await crearSecuenciaElectronica(type, nextValue, maxValue)) as Row,
+    );
+  }
   if (!data) {
     throw Object.assign(
       new Error(`No hay secuencia configurada para el tipo ${type}.`),

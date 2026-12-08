@@ -16,6 +16,7 @@ type Estado = "cargando" | "listo" | "error";
 export function useCuentasLocales(uniqueId?: string) {
   const [cuentas, setCuentas] = useState<CuentaLocal[]>([]);
   const [planes, setPlanes] = useState<PlanGuardado[]>([]);
+  const [planesError, setPlanesError] = useState(false);
   const [estado, setEstado] = useState<Estado>(uniqueId ? "cargando" : "listo");
   const [intento, setIntento] = useState(0);
 
@@ -28,19 +29,33 @@ export function useCuentasLocales(uniqueId?: string) {
           leerAppDataTipo(uniqueId, t, controller.signal),
         ),
       ),
-      leerPlanes(controller.signal).catch(() => []),
+      leerPlanes(controller.signal).catch((e) => {
+        if (controller.signal.aborted) throw e;
+        console.error("Error al cargar los planes de pago:", e);
+        return null;
+      }),
     ])
-      .then(([[locales, reservas, pagos, clientes], planes]) => {
-        setPlanes(planes);
+      .then(([[locales, reservas, pagos, clientes], leidos]) => {
+        setPlanes(leidos?.planes ?? []);
+        setPlanesError(leidos === null);
+        const calculadas = cuentasPorCobrarDeLocales(
+          locales,
+          reservas,
+          pagos,
+          clientes,
+          leidos?.planes ?? [],
+          hoyRD(),
+          leidos?.ambiguos,
+        );
+        // Sin planes no se sabe nada: ni "sin plan" ni "al día".
         setCuentas(
-          cuentasPorCobrarDeLocales(
-            locales,
-            reservas,
-            pagos,
-            clientes,
-            planes,
-            hoyRD(),
-          ),
+          leidos
+            ? calculadas
+            : calculadas.map((c) => ({
+                ...c,
+                atraso: null,
+                atrasoNoCalculable: "planes" as const,
+              })),
         );
         setEstado("listo");
       })
@@ -67,5 +82,5 @@ export function useCuentasLocales(uniqueId?: string) {
     setIntento((n) => n + 1);
   }, []);
 
-  return { cuentas, planes, estado, reintentar };
+  return { cuentas, planes, planesError, estado, reintentar };
 }

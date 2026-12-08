@@ -45,12 +45,23 @@ export function DashboardView() {
   const { pendingRecords } = useErp();
   const m = useDashboardMetrics();
   const router = useRouter();
-  const { resumen: atraso, cargando: cargandoAtraso } = useAtrasoGlobal();
+  const {
+    resumen: atraso,
+    cargando: cargandoAtraso,
+    error: errorAtraso,
+  } = useAtrasoGlobal();
   const montoAtrasado =
     (["DOP", "USD"] as const)
       .filter((mo) => atraso.montos[mo])
       .map((mo) => moneyIn(atraso.montos[mo]!, mo))
       .join(" + ") || "Sin atrasos";
+
+  const sinSaber = [
+    atraso.pendientesMes > 0 &&
+      `${count(atraso.pendientesMes)} cuotas pendientes este mes`,
+    atraso.sinPlan > 0 && `${count(atraso.sinPlan)} sin plan`,
+    atraso.noCalculable > 0 && `${count(atraso.noCalculable)} no calculables`,
+  ].filter(Boolean);
 
   const kpis: KPI[] = [
     {
@@ -79,12 +90,14 @@ export function DashboardView() {
     },
     {
       title: "Clientes en atraso",
-      value: atraso.clientes,
+      value: errorAtraso ? "—" : atraso.clientes,
       icon: "Users",
-      hint:
-        atraso.clientes > 0
-          ? `${montoAtrasado} · ${count(atraso.locales)} locales`
-          : "Ningún plan de pago atrasado",
+      hint: errorAtraso
+        ? "No se pudo calcular"
+        : (atraso.clientes > 0
+            ? `${montoAtrasado} · ${count(atraso.locales)} locales`
+            : "Ningún plan de pago atrasado") +
+          (sinSaber.length > 0 ? ` · ${sinSaber.join(", ")}` : ""),
     },
   ];
 

@@ -1,4 +1,5 @@
 "use client";
+import { NotaIndicador } from "@/src/components/ui/nota-indicador";
 import { useState, useEffect, useRef, useCallback } from "react";
 import {
   Filter,
@@ -125,6 +126,7 @@ interface FinancesModuleProps {
 interface InvoiceDisplay {
   id: string;
   invoiceNumber: string;
+  notes?: string;
   projectName: string;
   /** Partida de la factura, cuando difiere de la descripción. */
   partida?: string;
@@ -295,6 +297,7 @@ function mapErpToInvoice(
   return {
     id: String(erpInvoice.id),
     invoiceNumber: erpInvoice.taxId || `INV-${erpInvoice.id}`,
+    notes: erpInvoice.notes,
     projectName: erpInvoice.description || elementTitle || "Sin descripción",
     partida: partidaSecundaria(erpInvoice.description, elementTitle),
     clientName: erpInvoice.isSell ? beneficiaryName : undefined,
@@ -882,6 +885,8 @@ export function FinancesModule({
         const errorData = await response.json().catch(() => ({}));
         throw new Error(errorData.details || "Error al convertir el documento");
       }
+      const creado = await response.json().catch(() => null);
+      if (creado?.data?.aviso) alert(creado.data.aviso);
 
       if (
         newType === "INVOICE" &&
@@ -1330,8 +1335,12 @@ export function FinancesModule({
                   <li key={invoice.id} className="px-4 py-3">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <p className="tabular truncate text-[0.8125rem] font-medium text-ink">
+                        <p className="tabular flex items-center gap-1 truncate text-[0.8125rem] font-medium text-ink">
                           {invoice.invoiceNumber}
+                          <NotaIndicador
+                            nota={invoice.notes}
+                            titulo="Nota de la factura"
+                          />
                         </p>
                         <p className="truncate text-[0.75rem] text-ink-3">
                           {invoice.projectName}
@@ -1430,6 +1439,10 @@ export function FinancesModule({
                     <TableRow key={invoice.id}>
                       <TableCell className="tabular text-[0.8125rem] font-medium text-ink">
                         {invoice.invoiceNumber}
+                        <NotaIndicador
+                          nota={invoice.notes}
+                          titulo="Nota de la factura"
+                        />
                       </TableCell>
                       <TableCell className="max-w-56 truncate text-[0.8125rem] text-ink-2">
                         {invoice.projectName}

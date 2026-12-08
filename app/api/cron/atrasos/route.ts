@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { supabaseAdmin } from "@/src/lib/supabase/admin";
 import { getAppData } from "@/src/lib/data/entities";
-import { listPlans, marcarAvisado } from "@/src/lib/data/paymentPlans";
+import {
+  listPlans,
+  idsDeProyectos,
+  localesAmbiguosDeProyectos,
+  marcarAvisado,
+} from "@/src/lib/data/paymentPlans";
 import { ModuloNoInstaladoError } from "@/src/lib/data/accounting";
 import { hoyRD } from "@/src/lib/locales/atraso";
 import { cuentasPorCobrarDeLocales } from "@/src/lib/locales/receivables";
@@ -48,20 +52,30 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ hoy, dryRun, planes: planes.length, enAtraso: 0, enviados: 0, omitidos: 0, fallidos: 0, detalle: [] });
     }
 
-    const { data: apps, error } = await supabaseAdmin
-      .from("app_data")
-      .select("app_id")
-      .eq("type", "locales");
-    if (error) throw error;
-    const appIds = [...new Set((apps ?? []).map((a) => String(a.app_id)))];
+    const appIds = await idsDeProyectos();
+
+    // Un plan no trae proyecto: si el número de local está vendido en dos
+    // proyectos, no se sabe de cuál es y no se le escribe a nadie. Misma lista
+    // que ve la UI (`/api/erp/paymentPlans`).
+    const ambiguos = new Set(await localesAmbiguosDeProyectos());
+    const excluidos = conAviso.filter((p) => ambiguos.has(p.local_id));
+    if (excluidos.length > 0)
+      console.warn(
+        `Cron de atrasos: planes excluidos por número de local repetido entre proyectos: ${excluidos.map((p) => p.local_id).join(", ")}`,
+      );
+    const porApp = await Promise.all(
+      appIds.map(async (appId) => ({
+        appId,
+        appData: (await getAppData(appId)).appData,
+      })),
+    );
 
     let enAtraso = 0;
     let omitidos = 0;
     let fallidos = 0;
     const detalle: Record<string, unknown>[] = [];
 
-    for (const appId of appIds) {
-      const { appData } = await getAppData(appId);
+    for (const { appData } of porApp) {
       const de = (t: string) => appData.filter((f) => f.type === t);
       const cuentas = cuentasPorCobrarDeLocales(
         de("locales"),
@@ -70,6 +84,7 @@ export async function GET(request: NextRequest) {
         de("User"),
         conAviso,
         hoy,
+        ambiguos,
       );
       for (const cuenta of cuentas) {
         const a = cuenta.atraso;
@@ -128,6 +143,9 @@ export async function GET(request: NextRequest) {
       dryRun,
       planes: planes.length,
       enAtraso,
+      planesAmbiguos: [...ambiguos].filter((id) =>
+        conAviso.some((p) => p.local_id === id),
+      ),
       [dryRun ? "enviaria" : "enviados"]: detalle.length,
       omitidos,
       fallidos,

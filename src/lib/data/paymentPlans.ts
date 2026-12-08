@@ -9,6 +9,8 @@ import {
   ModuloNoInstaladoError,
 } from "@/src/lib/data/accounting";
 import type { Frecuencia, PlanGuardado } from "@/src/lib/locales/atraso";
+import { localesAmbiguos } from "@/src/lib/locales/receivables";
+import type { AppData } from "@/src/types/erp";
 
 export interface PlanInput {
   local_id: number;
@@ -52,6 +54,50 @@ export async function listPlans(): Promise<PlanGuardado[]> {
     .select("*");
   if (error) fallar(error);
   return ((data ?? []) as Record<string, unknown>[]).map(mapPlan);
+}
+
+/**
+ * Números de local VENDIDOS en más de un proyecto (divisiones con
+ * `metadata.unique_id`). `payment_plans.local_id` es único sin proyecto: un plan
+ * con ese número valdría para todos. Fuente única para el cron y la UI.
+ */
+export async function idsDeProyectos(): Promise<string[]> {
+  const { data: divisiones, error } = await supabaseAdmin
+    .from("divisions")
+    .select("metadata")
+    .is("archived_at", null);
+  if (error) throw new Error(error.message);
+  return [
+    ...new Set(
+      (divisiones ?? [])
+        .map((d) => (d.metadata as { unique_id?: unknown } | null)?.unique_id)
+        .filter(Boolean)
+        .map(String),
+    ),
+  ];
+}
+
+export async function localesAmbiguosDeProyectos(): Promise<number[]> {
+  const ids = await idsDeProyectos();
+  const porProyecto: AppData[][] = [];
+  for (const id of ids) {
+    const filas: AppData[] = [];
+    // Páginas de 1000: el tope por defecto de PostgREST cortaría el listado.
+    for (let desde = 0; ; desde += 1000) {
+      const { data, error: e } = await supabaseAdmin
+        .from("app_data")
+        .select("data")
+        .eq("app_id", id)
+        .eq("type", "locales")
+        .order("id")
+        .range(desde, desde + 999);
+      if (e) throw new Error(e.message);
+      filas.push(...((data ?? []) as unknown as AppData[]));
+      if ((data ?? []).length < 1000) break;
+    }
+    porProyecto.push(filas);
+  }
+  return [...localesAmbiguos(porProyecto)];
 }
 
 export function validarPlan(input: Partial<PlanInput>): PlanInput {

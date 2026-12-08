@@ -33,6 +33,8 @@ export type KPI = {
   /** Contexto de la cifra cuando no hay variación que mostrar. */
   hint?: string;
   icon: string;
+  /** `danger` pinta cifra y contexto en rojo (p. ej. presupuesto excedido). */
+  tone?: "danger";
   color?: "primary" | "success" | "warning" | "info";
 };
 
@@ -101,7 +103,12 @@ export function KPICard({ kpi, loading = false }: KPICardProps) {
         />
       </div>
 
-      <p className="tabular mt-2.5 font-display text-[1.75rem] font-semibold leading-none tracking-[-0.02em] text-ink">
+      <p
+        className={cn(
+          "tabular mt-2.5 font-display text-[1.75rem] font-semibold leading-none tracking-[-0.02em]",
+          kpi.tone === "danger" ? "text-danger" : "text-ink",
+        )}
+      >
         {kpi.value}
       </p>
 
@@ -125,7 +132,12 @@ export function KPICard({ kpi, loading = false }: KPICardProps) {
           </span>
         </div>
       ) : (
-        <p className="mt-2.5 truncate text-[0.75rem] text-ink-3">
+        <p
+          className={cn(
+            "mt-2.5 truncate text-[0.75rem]",
+            kpi.tone === "danger" ? "text-danger" : "text-ink-3",
+          )}
+        >
           {kpi.hint ?? "\u00a0"}
         </p>
       )}

@@ -105,7 +105,8 @@ const NOMBRE_COMPROBANTE: Record<FiscalNumeralType, string> = {
   CREDIT_NOTE: "Nota de crédito",
   SPECIAL_REGIME: "Regímenes especiales",
   GOVERNMENT: "Gubernamental",
-  TAX_CREDIT_ELECTRONIC: "Crédito fiscal electrónico",
+  TAX_CREDIT_ELECTRONIC: "E31 · Crédito fiscal electrónico",
+  CONSUMER_ELECTRONIC: "E32 · Consumo electrónico",
 };
 
 /** La API de comprobantes exige el token de la sesión: no viaja en cookies. */
@@ -296,7 +297,7 @@ function ComprobantesPanel() {
   return (
     <Panel
       title="Comprobantes fiscales"
-      description="Secuencias de NCF autorizadas por la DGII. Toda factura de venta, al contado o a crédito, toma el siguiente número de la secuencia B01 y se imprime como válida para crédito fiscal."
+      description="Secuencias de NCF autorizadas por la DGII. Toda factura de venta toma el siguiente número de la secuencia B01, salvo que se emita como E31 o E32 electrónico; esas dos secuencias son locales y arrancan en 1."
     >
       {error ? (
         <div className="space-y-3">

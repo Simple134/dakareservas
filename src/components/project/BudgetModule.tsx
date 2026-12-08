@@ -28,7 +28,11 @@ import {
   categoriasDesdePresupuesto,
   calcularPresupuesto,
 } from "@/src/lib/presupuesto/calculo";
-import type { Avance } from "@/src/lib/presupuesto/avance";
+import {
+  Diferencia,
+  ResumenEjecucionTarjetas,
+} from "@/src/components/project/EjecucionPresupuesto";
+import { resumenEjecucion, type Avance } from "@/src/lib/presupuesto/avance";
 import { importarPresupuesto } from "@/src/lib/presupuesto/client";
 import { money } from "@/src/lib/format";
 import { cn } from "@/src/lib/utils";
@@ -55,7 +59,7 @@ export function BudgetModule(props: BudgetModuleProps) {
   const ejecutado = useMemo(() => {
     const porNombre: Record<string, number> = {};
     for (const c of props.categories ?? [])
-      porNombre[c.name] = props.avance?.porCategoria[c.id]?.cobrado ?? 0;
+      porNombre[c.name] = props.avance?.porCategoria[c.id]?.gastado ?? 0;
     return porNombre;
   }, [props.categories, props.avance]);
   if (props.divisionData?.metadata?.presupuesto) {
@@ -76,6 +80,7 @@ function BudgetPorCategorias({
   categories = [],
   totalBudget = 0,
   divisionData,
+  avance: avanceProyecto,
   onUpdate,
   executedByCategory,
 }: BudgetModuleProps & { executedByCategory: Record<string, number> }) {
@@ -112,6 +117,12 @@ function BudgetPorCategorias({
    * medias y una terminada eran indistinguibles. */
   const getStatusBadge = (status: string) => {
     switch (status) {
+      case "over":
+        return (
+          <Badge variant="danger" dot>
+            Excedida
+          </Badge>
+        );
       case "completed":
         return (
           <Badge variant="success" dot>
@@ -302,13 +313,28 @@ function BudgetPorCategorias({
     budgeted: Number.isFinite(cat.amount) ? cat.amount : 0,
     executed: executedByCategory[cat.name] || 0,
     status:
-      (executedByCategory[cat.name] || 0) >=
-      (Number.isFinite(cat.amount) ? cat.amount : 0)
-        ? ("completed" as const)
-        : (executedByCategory[cat.name] || 0) > 0
-          ? ("in-progress" as const)
-          : ("pending" as const),
+      (executedByCategory[cat.name] || 0) >
+      (Number.isFinite(cat.amount) ? cat.amount : 0) + 0.005
+        ? ("over" as const)
+        : (executedByCategory[cat.name] || 0) >=
+              (Number.isFinite(cat.amount) ? cat.amount : 0) &&
+            (executedByCategory[cat.name] || 0) > 0
+          ? ("completed" as const)
+          : (executedByCategory[cat.name] || 0) > 0
+            ? ("in-progress" as const)
+            : ("pending" as const),
   }));
+  const sinPartida = avanceProyecto?.sinPartida.gastado ?? 0;
+  const resumen =
+    avanceProyecto && !isEditing
+      ? resumenEjecucion({
+          presupuesto: { moneda: "DOP" },
+          total: 0,
+          importes: {},
+          avance: avanceProyecto,
+          extras: budgetCategories,
+        })
+      : null;
 
   // Format percentage for display (avoid long floats)
   const formatPercentage = (value: number): string => {
@@ -353,7 +379,7 @@ function BudgetPorCategorias({
                 </span>
               </>
             ) : (
-              "El avance de cada partida sale de las facturas de venta imputadas a ella."
+              "Lo ejecutado de cada partida sale de las compras imputadas a ella."
             )}
           </p>
         </div>
@@ -408,6 +434,12 @@ function BudgetPorCategorias({
           )}
         </div>
       </header>
+
+      {resumen && (
+        <div className="border-b border-rule px-4 py-3">
+          <ResumenEjecucionTarjetas resumen={resumen} />
+        </div>
+      )}
 
       {error && (
         <p className="border-b border-rule bg-danger-soft px-4 py-2.5 text-[0.8125rem] text-danger">
@@ -505,16 +537,35 @@ function BudgetPorCategorias({
                   </div>
                   <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-paper-3">
                     <div
-                      className="h-full rounded-full bg-ink-2"
+                      className={cn(
+                        "h-full rounded-full",
+                        item.executed > item.budgeted + 0.005
+                          ? "bg-danger"
+                          : "bg-ink-2",
+                      )}
                       style={{ width: `${avance}%` }}
                     />
                   </div>
-                  <p className="tabular mt-1 text-[0.75rem] text-ink-3">
-                    {avance} % ejecutado · {formatCurrency(item.executed)}
-                  </p>
+                  <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 text-[0.75rem] text-ink-3">
+                    <span className="tabular">
+                      {item.executed > item.budgeted + 0.005
+                        ? `Excedido por ${formatCurrency(item.executed - item.budgeted)}`
+                        : `${avance} % ejecutado · ${formatCurrency(item.executed)}`}
+                    </span>
+                    <Diferencia
+                      presupuestado={item.budgeted}
+                      ejecutado={item.executed}
+                    />
+                  </div>
                 </li>
               );
             })}
+        {sinPartida > 0 && !isEditing && (
+          <li className="flex flex-wrap items-baseline justify-between gap-x-3 px-4 py-3 text-[0.8125rem]">
+            <span className="text-ink">Gastos sin partida</span>
+            <Diferencia presupuestado={0} ejecutado={sinPartida} />
+          </li>
+        )}
         {budgetCategories.length === 0 && !isEditing && (
           <li className="px-4 py-10 text-center text-[0.8125rem] text-ink-3">
             Este proyecto no tiene partidas presupuestarias.
@@ -538,6 +589,9 @@ function BudgetPorCategorias({
                 <>
                   <TableHead numeric className="w-[16%]">
                     Ejecutado
+                  </TableHead>
+                  <TableHead numeric className="w-[16%]">
+                    Diferencia
                   </TableHead>
                   <TableHead className="w-[16%]">Avance</TableHead>
                   <TableHead>Estado</TableHead>
@@ -609,50 +663,94 @@ function BudgetPorCategorias({
                 </TableRow>
               ))
             ) : budgetItems.length === 0 ? (
-              <TableEmpty colSpan={6}>
+              <TableEmpty colSpan={7}>
                 Este proyecto no tiene partidas presupuestarias. Púlsalo en
                 «Añadir partida» para crear la primera.
               </TableEmpty>
             ) : (
-              budgetItems.map((item) => {
-                const avance = getProgress(item.budgeted, item.executed);
-                return (
-                  <TableRow key={item.id}>
-                    <TableCell className="text-[0.8125rem] font-medium text-ink">
-                      {item.category}
-                    </TableCell>
-                    <TableCell numeric className="text-[0.8125rem] text-ink-2">
-                      {formatPercentage(
-                        budgetCategories.find((c) => c.id === item.id)
-                          ?.percentage ?? 0,
-                      )}
-                    </TableCell>
-                    <TableCell numeric className="text-[0.8125rem]">
-                      {formatCurrency(item.budgeted)}
-                    </TableCell>
-                    <TableCell numeric className="text-[0.8125rem] text-ink-2">
-                      {formatCurrency(item.executed)}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-2">
-                        <div className="h-1.5 w-full min-w-14 overflow-hidden rounded-full bg-paper-3">
-                          <div
-                            className={cn(
-                              "h-full rounded-full",
-                              avance >= 100 ? "bg-success" : "bg-ink-2",
-                            )}
-                            style={{ width: `${avance}%` }}
+              [...budgetItems, ...(sinPartida > 0 ? [null] : [])].map(
+                (item) => {
+                  if (!item)
+                    return (
+                      <TableRow key="sin-partida">
+                        <TableCell className="text-[0.8125rem] font-medium text-ink">
+                          Gastos sin partida
+                        </TableCell>
+                        <TableCell numeric>—</TableCell>
+                        <TableCell numeric className="text-[0.8125rem]">
+                          {formatCurrency(0)}
+                        </TableCell>
+                        <TableCell
+                          numeric
+                          className="text-[0.8125rem] text-ink-2"
+                        >
+                          {formatCurrency(sinPartida)}
+                        </TableCell>
+                        <TableCell numeric className="text-[0.8125rem]">
+                          <Diferencia
+                            presupuestado={0}
+                            ejecutado={sinPartida}
                           />
+                        </TableCell>
+                        <TableCell />
+                        <TableCell>{getStatusBadge("over")}</TableCell>
+                      </TableRow>
+                    );
+                  const avance = getProgress(item.budgeted, item.executed);
+                  return (
+                    <TableRow key={item.id}>
+                      <TableCell className="text-[0.8125rem] font-medium text-ink">
+                        {item.category}
+                      </TableCell>
+                      <TableCell
+                        numeric
+                        className="text-[0.8125rem] text-ink-2"
+                      >
+                        {formatPercentage(
+                          budgetCategories.find((c) => c.id === item.id)
+                            ?.percentage ?? 0,
+                        )}
+                      </TableCell>
+                      <TableCell numeric className="text-[0.8125rem]">
+                        {formatCurrency(item.budgeted)}
+                      </TableCell>
+                      <TableCell
+                        numeric
+                        className="text-[0.8125rem] text-ink-2"
+                      >
+                        {formatCurrency(item.executed)}
+                      </TableCell>
+                      <TableCell numeric className="text-[0.8125rem]">
+                        <Diferencia
+                          presupuestado={item.budgeted}
+                          ejecutado={item.executed}
+                        />
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex items-center gap-2">
+                          <div className="h-1.5 w-full min-w-14 overflow-hidden rounded-full bg-paper-3">
+                            <div
+                              className={cn(
+                                "h-full rounded-full",
+                                item.executed > item.budgeted + 0.005
+                                  ? "bg-danger"
+                                  : avance >= 100
+                                    ? "bg-success"
+                                    : "bg-ink-2",
+                              )}
+                              style={{ width: `${avance}%` }}
+                            />
+                          </div>
+                          <span className="tabular w-9 shrink-0 text-right text-[0.75rem] text-ink-2">
+                            {avance} %
+                          </span>
                         </div>
-                        <span className="tabular w-9 shrink-0 text-right text-[0.75rem] text-ink-2">
-                          {avance} %
-                        </span>
-                      </div>
-                    </TableCell>
-                    <TableCell>{getStatusBadge(item.status)}</TableCell>
-                  </TableRow>
-                );
-              })
+                      </TableCell>
+                      <TableCell>{getStatusBadge(item.status)}</TableCell>
+                    </TableRow>
+                  );
+                },
+              )
             )}
           </TableBody>
         </Table>

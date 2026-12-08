@@ -1,10 +1,13 @@
 import { nombreDeLocal } from "@/src/lib/locales/nombre";
 import {
   calcularAtraso,
+  fechaRD,
+  pagosPreviosAlPlan,
   type Atraso,
   type PagoFechado,
   type PlanGuardado,
 } from "@/src/lib/locales/atraso";
+import { moneyIn } from "@/src/lib/format";
 import type { AppData } from "@/src/types/erp";
 import {
   TASA_USD_DOP,
@@ -46,8 +49,118 @@ export interface CuentaLocal {
   pagos: PagoFechado[];
   /** Id del cliente de la reserva, tal como se compara con `clientes[].data.id`. */
   clienteId: string | null;
-  /** `null` si el local no tiene plan de pago (o el plan está en otra moneda). */
+  /** `null` si el local no tiene plan de pago o el atraso no se puede calcular (ver `atrasoNoCalculable`). */
   atraso: Atraso | null;
+  /** Por qué un plan existente no da un atraso confiable; `null` si sí o si no hay plan. */
+  atrasoNoCalculable: MotivoNoCalculable | null;
+  /** Pagos sin fecha: no entran al atraso. */
+  pagosSinFecha: number;
+  /** Pagos de cuota anteriores al inicio del plan; no cuentan para el atraso. */
+  pagosPrevios: { cantidad: number; desde: string | null } | null;
+}
+
+export type MotivoNoCalculable =
+  "moneda" | "sin_valor" | "plan_ambiguo" | "planes";
+
+export type EstadoPlan = "atraso" | "alDia" | "sinPlan" | "noCalculable";
+
+export const estadoPlanDe = (c: CuentaLocal): EstadoPlan =>
+  c.atrasoNoCalculable
+    ? "noCalculable"
+    : !c.atraso
+      ? "sinPlan"
+      : c.atraso.enAtraso
+        ? "atraso"
+        : "alDia";
+
+export const textoNoCalculable: Record<MotivoNoCalculable, string> = {
+  moneda: "el plan está en otra moneda que el local",
+  sin_valor: "el local no tiene valor total",
+  plan_ambiguo: "el número de local se repite en otro proyecto",
+  planes: "no se pudieron cargar los planes de pago",
+};
+
+/** «RD$99,330 vence 25/12/2026» si la cuenta tiene la cuota de este mes sin pagar. */
+export function textoCuotaDelMes(c: CuentaLocal): string | null {
+  const q = c.atraso?.cuotaDelMes;
+  if (!q || c.atrasoNoCalculable) return null;
+  const [a, m, d] = q.fecha.split("-");
+  return `${moneyIn(q.monto, c.moneda)} vence ${d}/${m}/${a}`;
+}
+
+/** Advertencias que explican por qué un atraso puede no reflejar la realidad. */
+export function avisosDeCuenta(c: CuentaLocal): string[] {
+  const avisos: string[] = [];
+  if (c.pagosSinFecha > 0)
+    avisos.push(
+      `${c.pagosSinFecha} ${c.pagosSinFecha === 1 ? "pago sin fecha no cuenta" : "pagos sin fecha no cuentan"} para el atraso.`,
+    );
+  // Los pagos anteriores al plan no se avisan: el dueño confirmó que las
+  // fechas de inicio son correctas y esos pagos no son cuotas del plan.
+  return avisos;
+}
+
+export interface ResumenAtrasos {
+  /** Clientes distintos en atraso (sin cliente: cada local cuenta aparte). */
+  clientes: number;
+  locales: number;
+  montos: Partial<Record<Moneda, number>>;
+  sinPlan: number;
+  noCalculable: number;
+  sinFecha: number;
+  /** Cuotas de este mes aún sin pagar y su monto por moneda. */
+  pendientesMes: number;
+  montosPendientes: Partial<Record<Moneda, number>>;
+}
+
+/** Una sola cuenta de atrasos para banners, dashboard y pruebas. */
+export function resumirAtrasos(cuentas: CuentaLocal[]): ResumenAtrasos {
+  const clientes = new Set<string>();
+  const r: ResumenAtrasos = {
+    clientes: 0,
+    locales: 0,
+    montos: {},
+    sinPlan: 0,
+    noCalculable: 0,
+    sinFecha: 0,
+    pendientesMes: 0,
+    montosPendientes: {},
+  };
+  for (const c of cuentas) {
+    if (c.atraso?.cuotaDelMes && !c.atrasoNoCalculable) {
+      r.pendientesMes++;
+      r.montosPendientes[c.moneda] =
+        (r.montosPendientes[c.moneda] ?? 0) + c.atraso.cuotaDelMes.monto;
+    }
+    const e = estadoPlanDe(c);
+    if (e === "sinPlan") r.sinPlan++;
+    if (e === "noCalculable") r.noCalculable++;
+    if (c.pagosSinFecha > 0) r.sinFecha++;
+    if (e !== "atraso" || !c.atraso) continue;
+    r.locales++;
+    clientes.add(c.clienteId ?? `local-${c.localId}`);
+    r.montos[c.moneda] = (r.montos[c.moneda] ?? 0) + c.atraso.montoAtrasado;
+  }
+  r.clientes = clientes.size;
+  return r;
+}
+
+/**
+ * Números de local VENDIDOS en más de un proyecto. `payment_plans.local_id`
+ * es único sin proyecto: un plan con ese número se aplicaría a ambos.
+ */
+export function localesAmbiguos(porProyecto: AppData[][]): Set<number> {
+  const vistos = new Set<number>();
+  const repetidos = new Set<number>();
+  for (const locales of porProyecto) {
+    const ids = new Set(
+      locales
+        .filter((l) => ESTADOS_CON_CUENTA.includes(l.data?.status))
+        .map((l) => Number(l.data?.id)),
+    );
+    for (const id of ids) (vistos.has(id) ? repetidos : vistos).add(id);
+  }
+  return repetidos;
 }
 
 export interface TotalMoneda {
@@ -99,7 +212,7 @@ export function cuentaDeLocal(
     if (tasa > 0) conTasa.push({ monto, moneda: p.data.currency, tasa });
     else sinTasa[p.data.currency] += monto;
     delEmbudo.push({
-      fecha: String(p.data?.created_at ?? p.createdAt ?? "").slice(0, 10),
+      fecha: fechaRD(String(p.data?.created_at ?? p.createdAt ?? "")),
       monto,
       moneda: p.data.currency,
       tasa,
@@ -143,7 +256,7 @@ export function cuentaDeLocal(
       { amount: number; currency?: unknown; tasa?: number }[] | undefined) ?? []
   ).filter((p) => Number(p.amount) > 0);
   // Misma conversión que `cobrado`, pero pago por pago para poder fecharlos.
-  const pagosFechados: PagoFechado[] = [
+  const pagosTodos: PagoFechado[] = [
     ...delEmbudo.map((p) => ({
       fecha: p.fecha,
       monto: convertir(p.monto, p.moneda, moneda, p.tasa),
@@ -152,7 +265,9 @@ export function cuentaDeLocal(
       fecha: String((p as { date?: string }).date ?? "").slice(0, 10),
       monto: aplicadoEn(p, moneda),
     })),
-  ].filter((p) => p.fecha);
+  ];
+  const pagosFechados = pagosTodos.filter((p) => p.fecha);
+  const pagosSinFecha = pagosTodos.length - pagosFechados.length;
   const aplicadoManual = manuales.reduce(
     (s, p) => s + aplicadoEn(p, moneda),
     0,
@@ -206,6 +321,9 @@ export function cuentaDeLocal(
     pagos: pagosFechados,
     clienteId: clienteId ? String(clienteId) : null,
     atraso: null,
+    atrasoNoCalculable: null,
+    pagosSinFecha,
+    pagosPrevios: null,
   };
 }
 
@@ -216,6 +334,8 @@ export function cuentasPorCobrarDeLocales(
   clientes: AppData[] = [],
   planes: PlanGuardado[] = [],
   hoy?: string,
+  /** Números de local repetidos entre proyectos: su plan no es confiable aquí. */
+  ambiguos: ReadonlySet<number> = new Set(),
 ): CuentaLocal[] {
   return locales
     .filter((l) => ESTADOS_CON_CUENTA.includes(l.data?.status))
@@ -223,15 +343,20 @@ export function cuentasPorCobrarDeLocales(
       const cuenta = cuentaDeLocal(l, reservas, pagos, clientes);
       const plan = planes.find((p) => Number(p.local_id) === cuenta.localId);
       if (!plan || !hoy) return cuenta;
-      if (plan.currency !== cuenta.moneda) {
-        // Convertir cuotas y pagos con tasas distintas daría un atraso inventado.
-        console.warn(
-          `Plan del local ${cuenta.localId} en ${plan.currency} pero la cuenta está en ${cuenta.moneda}: sin atraso.`,
-        );
-        return cuenta;
-      }
-      return {
+      const pagosPrevios = pagosPreviosAlPlan(plan, cuenta.pagos);
+      const base = {
         ...cuenta,
+        pagosPrevios: pagosPrevios.cantidad > 0 ? pagosPrevios : null,
+      };
+      if (ambiguos.has(cuenta.localId))
+        return { ...base, atrasoNoCalculable: "plan_ambiguo" as const };
+      // Convertir cuotas y pagos con tasas distintas daría un atraso inventado.
+      if (plan.currency !== cuenta.moneda)
+        return { ...base, atrasoNoCalculable: "moneda" as const };
+      return {
+        ...base,
+        // Sin valor, `pendiente` es 0 y el tope anula cualquier atraso.
+        atrasoNoCalculable: cuenta.valor > 0 ? null : ("sin_valor" as const),
         atraso: calcularAtraso({
           plan,
           pagos: cuenta.pagos,

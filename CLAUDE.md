@@ -70,10 +70,14 @@ Filtering, pagination and the `resume` aggregate are resolved by the
 `next_fiscal_numeral`) are Postgres functions too.
 
 Fiscal receipts (NCF): the sequences live in `fiscal_numerals` and are edited in
-Configuración → Comprobantes (`/api/erp/fiscalNumerals`). Every sale invoice takes the
-next B01 number in `createPendingRecord` (`src/lib/data/records.ts`), reserved with a
-compare-and-swap update in `getNextInvoiceNumeral`. The `next_fiscal_numeral` Postgres
-function is not called by the app.
+Configuración → Comprobantes (`/api/erp/fiscalNumerals`). A sale invoice takes B01 by default,
+or E31 (`TAX_CREDIT_ELECTRONIC`) / E32 (`CONSUMER_ELECTRONIC`) when `ncfType` asks for it, in
+`createPendingRecord` (`src/lib/data/records.ts`), reserved with a compare-and-swap update in
+`getNextInvoiceNumeral`. E-numbers are local sequences (prefix + 10 digits, `formatNcf`), not
+emitted to the DGII; E31 requires the buyer's RNC. `pending_records.tax_id` holds only the NCF;
+the client's RNC goes in `metadata.clientTaxId`. Locale payment receipts reserve E31/E32 through
+`POST /api/erp/fiscalNumerals/next`; plain receipts are RIRD- (7 digits, unique per project,
+`siguienteRecibo`). The `next_fiscal_numeral` Postgres function is not called by the app.
 
 Accounting module (migration `20261202_contabilidad.sql`, applied 2026-12-02): chart of
 accounts in `ledger_accounts` (`public.accounts` is the Gestiono payment-accounts table, unrelated), bank accounts, journal (`create/post/void_journal_entry` are SECURITY DEFINER
@@ -101,7 +105,11 @@ overdue the day after its date, and the overdue amount is cumulative (`quotas du
 start`, capped at the locale's pending balance). `cuentasPorCobrarDeLocales` fills `CuentaLocal.atraso`;
 components read it, never recompute. Routes: `/api/erp/paymentPlans` (answers `installed:false` without
 the table). A daily Vercel cron (`vercel.json`) calls `/api/cron/atrasos`, which emails the client once
-per oldest-overdue quota (`?dryRun=1` lists without sending).
+per oldest-overdue quota (`?dryRun=1` lists without sending). Plan start dates are correct by the
+owner's rule: payments before `start_date` don't count. "Pendiente" (`cuotaDelMes`) is the current
+month's unpaid quota and is separate from atraso; the cron only looks at `enAtraso`.
+`/api/erp/appData` requires an admin on every method; client code calls it through
+`fetchAdmin` (`src/lib/locales/fetchAdmin.ts`).
 
 Group payment (Facturas tab): `payPendingRecordsGroup` (`src/lib/data/records.ts`, route
 `/api/erp/pendingRecord/payGroup`) validates everything first (same beneficiary, isSell and

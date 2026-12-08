@@ -7,6 +7,8 @@ import { KPICard } from "@/src/components/dashboard/KPICard";
 import { Button } from "@/src/components/ui/button";
 import { EditInvoiceDialog } from "@/src/components/dashboard/EditInvoiceDialog";
 import { SearchInput } from "@/src/components/ui/search-input";
+import { NotaIndicador } from "@/src/components/ui/nota-indicador";
+import { NativeSelect } from "@/src/components/ui/native-select";
 import { Pagination } from "@/src/components/ui/pagination";
 import {
   Table,
@@ -57,10 +59,19 @@ export interface CuentaRow {
   /** La factura original, para editarla; los locales no la traen. */
   factura?: InvoiceItem;
   /** Solo los locales con cuenta lo traen; viene de `CuentaLocal.atraso`. */
-  estadoPlan?: "alDia" | "atraso" | "sinPlan";
+  estadoPlan?: "alDia" | "atraso" | "sinPlan" | "noCalculable";
   diasAtraso?: number;
   montoAtrasado?: number;
+  /** Por qué el atraso no se puede calcular (`estadoPlan === "noCalculable"`). */
+  motivoNoCalculable?: string;
+  /** Advertencias que matizan el estado: pagos sin fecha, pagos previos al plan. */
+  avisosPlan?: string[];
+  /** Cuota de este mes sin pagar: «RD$99,330 vence 25/12/2026». */
+  pendienteMes?: string;
 }
+
+export type FiltroPlan =
+  "todos" | "atraso" | "pendiente" | "sinPlan" | "noCalculable";
 
 export interface CuentaTotals {
   montoTotal: number;
@@ -164,9 +175,17 @@ export interface CuentaCorrienteModuleProps {
   onRetryExtra?: () => void;
   onVerLocal?: (localId: number) => void;
   /** Para las partidas del diálogo de edición. */
-  budgetCategories?: { id: string; name: string; amount: number; percentage: number }[];
+  budgetCategories?: {
+    id: string;
+    name: string;
+    amount: number;
+    percentage: number;
+  }[];
   /** Se llama tras guardar una factura, para que la página refresque sus KPI. */
   onChanged?: () => void;
+  /** Filtro por estado del plan; sin él, el módulo lo guarda solo. */
+  filtroPlan?: FiltroPlan;
+  onFiltroPlanChange?: (f: FiltroPlan) => void;
 }
 
 export function CuentaCorrienteModule({
@@ -181,13 +200,20 @@ export function CuentaCorrienteModule({
   onVerLocal,
   budgetCategories,
   onChanged,
+  filtroPlan,
+  onFiltroPlanChange,
 }: CuentaCorrienteModuleProps) {
   const [facturas, setFacturas] = useState<CuentaRow[]>([]);
   const [cargandoFacturas, setCargandoFacturas] = useState(true);
   const [isDownloading, setIsDownloading] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [searchQuery, setSearchQuery] = useState("");
-  const [soloAtraso, setSoloAtraso] = useState(false);
+  const [filtroInterno, setFiltroInterno] = useState<FiltroPlan>("todos");
+  const filtro = filtroPlan ?? filtroInterno;
+  const cambiarFiltro = (f: FiltroPlan) => {
+    (onFiltroPlanChange ?? setFiltroInterno)(f);
+    setCurrentPage(1);
+  };
   const [recarga, setRecarga] = useState(0);
   const [editando, setEditando] = useState<InvoiceItem | null>(null);
   const [abriendoId, setAbriendoId] = useState<string | null>(null);
@@ -266,9 +292,12 @@ export function CuentaCorrienteModule({
 
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const base = soloAtraso
-      ? allRows.filter((r) => r.estadoPlan === "atraso")
-      : allRows;
+    const base =
+      filtro === "todos"
+        ? allRows
+        : filtro === "pendiente"
+          ? allRows.filter((r) => r.pendienteMes)
+          : allRows.filter((r) => r.estadoPlan === filtro);
     if (!q) return base;
     return base.filter(
       (r) =>
@@ -276,7 +305,7 @@ export function CuentaCorrienteModule({
         (r.detalle ?? "").toLowerCase().includes(q) ||
         fechaCorta(r.fecha).includes(q),
     );
-  }, [allRows, searchQuery, soloAtraso]);
+  }, [allRows, searchQuery, filtro]);
 
   const totals: CuentaTotals = useMemo(() => sumar(allRows, true), [allRows]);
 
@@ -429,18 +458,18 @@ export function CuentaCorrienteModule({
                 placeholder="Buscar por descripción o fecha…"
               />
               {conEstado && (
-                <label className="flex shrink-0 items-center gap-2 text-[0.8125rem] text-ink">
-                  <input
-                    type="checkbox"
-                    checked={soloAtraso}
-                    onChange={(e) => {
-                      setSoloAtraso(e.target.checked);
-                      setCurrentPage(1);
-                    }}
-                    className="h-4 w-4"
-                  />
-                  Solo en atraso
-                </label>
+                <NativeSelect
+                  aria-label="Filtrar por estado del plan"
+                  className="w-44"
+                  value={filtro}
+                  onChange={(e) => cambiarFiltro(e.target.value as FiltroPlan)}
+                >
+                  <option value="todos">Todos los estados</option>
+                  <option value="atraso">Solo atrasados</option>
+                  <option value="pendiente">Pendientes este mes</option>
+                  <option value="sinPlan">Sin plan</option>
+                  <option value="noCalculable">No calculable</option>
+                </NativeSelect>
               )}
               <Button
                 variant="outline"
@@ -507,8 +536,8 @@ export function CuentaCorrienteModule({
                   <TableEmpty colSpan={columnas}>{labels.vacio}</TableEmpty>
                 ) : filteredRows.length === 0 ? (
                   <TableEmpty colSpan={columnas}>
-                    {soloAtraso && !searchQuery
-                      ? "Ningún local está en atraso."
+                    {filtro !== "todos" && !searchQuery
+                      ? "Ningún local tiene ese estado."
                       : `Ningún documento coincide con «${searchQuery}».`}
                   </TableEmpty>
                 ) : (
@@ -529,6 +558,11 @@ export function CuentaCorrienteModule({
                         </TableCell>
                         <TableCell className="text-[0.8125rem] font-medium text-ink">
                           {row.descripcion}
+                          <NotaIndicador
+                            nota={row.factura?.notes}
+                            titulo="Nota"
+                            className="ml-1 align-middle"
+                          />
                           {row.detalle && (
                             <span className="block max-w-md truncate text-[0.75rem] font-normal text-ink-3">
                               {row.detalle}
@@ -583,13 +617,35 @@ export function CuentaCorrienteModule({
                                   {moneyIn(row.montoAtrasado ?? 0, m)}
                                 </span>
                               </span>
+                            ) : row.estadoPlan === "noCalculable" ? (
+                              <span className="font-medium text-warning">
+                                No calculable
+                                <span className="block text-[0.75rem] font-normal">
+                                  {row.motivoNoCalculable}
+                                </span>
+                              </span>
                             ) : row.estadoPlan === "alDia" ? (
                               <span className="text-success">Al día</span>
                             ) : row.localId !== undefined ? (
-                              <span className="text-ink-3">Sin plan</span>
+                              <span className="font-medium text-ink-2">
+                                Sin plan de pago
+                              </span>
                             ) : (
                               <span className="text-ink-3">—</span>
                             )}
+                            {row.pendienteMes && (
+                              <span className="mt-1 block text-[0.75rem] font-medium text-warning">
+                                Pendiente · {row.pendienteMes}
+                              </span>
+                            )}
+                            {row.avisosPlan?.map((aviso) => (
+                              <span
+                                key={aviso}
+                                className="mt-1 block max-w-56 whitespace-normal text-[0.75rem] text-warning"
+                              >
+                                {aviso}
+                              </span>
+                            ))}
                           </TableCell>
                         )}
                         <TableCell className="whitespace-nowrap text-right">

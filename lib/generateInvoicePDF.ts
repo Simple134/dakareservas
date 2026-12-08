@@ -62,8 +62,12 @@ export async function construirInvoicePDF(data: InvoicePDFData) {
     });
 
   const internalNumber = `0000000${invoice.id}`.slice(-8);
-  // En ventas el taxId es el NCF y se imprime en su propia línea.
+  // En ventas el taxId es el NCF; el RNC del cliente vive en metadata.clientTaxId.
   const ncf = isSell ? invoice.taxId || "" : "";
+  const rncCliente =
+    (invoice.metadata?.clientTaxId as string | undefined) ||
+    beneficiary?.taxId ||
+    "";
   const invoiceNumber = isSell
     ? internalNumber
     : invoice.taxId || internalNumber;
@@ -108,10 +112,13 @@ export async function construirInvoicePDF(data: InvoicePDFData) {
     yPosition = last - 15;
   };
 
-  // Leyenda que exige la DGII en las facturas de crédito fiscal (B01).
-  if (isSell) {
-    emit("FACTURA VÁLIDA PARA CRÉDITO FISCAL", fontBold, 10);
-    if (ncf) emit(`NCF: ${ncf}`, fontBold, 10);
+  // Leyenda según el comprobante: B01 y E31 dan crédito fiscal; E32 es consumo.
+  if (isSell && ncf) {
+    const leyenda = ncf.startsWith("E32")
+      ? "FACTURA DE CONSUMO ELECTRÓNICA"
+      : "FACTURA VÁLIDA PARA CRÉDITO FISCAL";
+    emit(leyenda, fontBold, 10);
+    emit(`${ncf.startsWith("E") ? "e-NCF" : "NCF"}: ${ncf}`, fontBold, 10);
   }
 
   const clientName =
@@ -119,7 +126,7 @@ export async function construirInvoicePDF(data: InvoicePDFData) {
   emit(fullInvoiceNumber, font, 10);
   emit(`Emisión : ${invoiceDate}`, font, 9);
   emit(`Cliente: ${clientName}`, font, 9);
-  emit(`RNC: ${beneficiary?.taxId ?? ""}`, font, 9);
+  emit(`RNC: ${rncCliente}`, font, 9);
   if (invoice.reference) emit(`Nº Comprobante: ${invoice.reference}`, font, 9);
   emit(`Tipo: Factura de ${isSell ? "Venta" : "Compra"}`, font, 9);
   if (projectName) emit(`Proyecto: ${projectName}`, font, 9);
@@ -249,7 +256,9 @@ export async function construirInvoicePDF(data: InvoicePDFData) {
     adv: number;
     dashed?: boolean;
   };
-  const filas: Fila[] = [{ label: "SUBTOTAL", amount: `RD$${money(subtotal)}`, adv: 15 }];
+  const filas: Fila[] = [
+    { label: "SUBTOTAL", amount: `RD$${money(subtotal)}`, adv: 15 },
+  ];
   if (totalItbis > 0 && !is2PercentRetention) {
     filas.push({ label: "ITBIS", amount: `RD$${money(totalItbis)}`, adv: 20 });
   }
@@ -260,9 +269,22 @@ export async function construirInvoicePDF(data: InvoicePDFData) {
       itbisRetenido = totalItbis;
       retentionAmount = subtotal * retentionRate;
       filas.push(
-        { label: "Total Facturado", amount: `RD$${money(subtotal + totalItbis)}`, bold: true, adv: 18 },
-        { label: "Itbis Retenido", amount: `-RD$${money(itbisRetenido)}`, adv: 18 },
-        { label: `ISR Retenido (${pct})`, amount: `-RD$${money(retentionAmount)}`, adv: 20 },
+        {
+          label: "Total Facturado",
+          amount: `RD$${money(subtotal + totalItbis)}`,
+          bold: true,
+          adv: 18,
+        },
+        {
+          label: "Itbis Retenido",
+          amount: `-RD$${money(itbisRetenido)}`,
+          adv: 18,
+        },
+        {
+          label: `ISR Retenido (${pct})`,
+          amount: `-RD$${money(retentionAmount)}`,
+          adv: 20,
+        },
       );
     } else {
       // Desde 30% el ISR se calcula sobre el ITBIS; por debajo de 10%, sobre el subtotal.
@@ -283,12 +305,27 @@ export async function construirInvoicePDF(data: InvoicePDFData) {
   }
   filas.push(
     { dashed: true, adv: 20 },
-    { label: is10Percent ? "TOTAL PAGO" : "TOTAL", amount: `RD$${money(finalTotal)}`, bold: true, size: 11, adv: 15 },
+    {
+      label: is10Percent ? "TOTAL PAGO" : "TOTAL",
+      amount: `RD$${money(finalTotal)}`,
+      bold: true,
+      size: 11,
+      adv: 15,
+    },
   );
   if (invoice.paid > 0) {
-    filas.push({ label: "PAGADO", amount: `RD$${money(invoice.paid)}`, adv: 15 });
+    filas.push({
+      label: "PAGADO",
+      amount: `RD$${money(invoice.paid)}`,
+      adv: 15,
+    });
     if (invoice.dueToPay > 0) {
-      filas.push({ label: "PENDIENTE", amount: `RD$${money(invoice.dueToPay)}`, bold: true, adv: 15 });
+      filas.push({
+        label: "PENDIENTE",
+        amount: `RD$${money(invoice.dueToPay)}`,
+        bold: true,
+        adv: 15,
+      });
     }
   }
 
@@ -381,6 +418,35 @@ export async function construirInvoicePDF(data: InvoicePDFData) {
       );
       flujo.y -= 2;
     });
+  }
+
+  if (invoice.notes?.trim()) {
+    flujo.y -= 5;
+    if (flujo.y - 40 < 50) nuevaPagina(flujo);
+    flujo.page = page;
+    drawDashedLine(flujo.y);
+    flujo.y -= 15;
+    dibujarAjustado(page, "NOTAS", {
+      x: margin,
+      y: flujo.y,
+      width: contentW,
+      font: fontBold,
+      size: 9,
+    });
+    flujo.y -= 12;
+    dibujarFila(
+      flujo,
+      [
+        celdaEnvuelta(invoice.notes, {
+          font,
+          size: 9,
+          x: margin,
+          width: contentW,
+        }),
+      ],
+      { lineHeight: 11, minY: 50, paginaY: height - margin, nuevaPagina },
+    );
+    flujo.y -= 5;
   }
 
   drawDashedLine(flujo.y);

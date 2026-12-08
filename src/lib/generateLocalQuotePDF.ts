@@ -37,6 +37,7 @@ interface GenerateLocalQuotePDFParams {
   beneficiary: Beneficiary | null;
   projectName: string;
   paymentPlan: PaymentPlan;
+  notes?: string;
   quotationDate?: string; // Optional, can default to now if not provided, but usually passed
 }
 
@@ -45,6 +46,7 @@ export const construirLocalQuotePDF = async ({
   beneficiary,
   projectName,
   paymentPlan,
+  notes,
   quotationDate = new Date().toISOString(),
 }: GenerateLocalQuotePDFParams) => {
   const { jsPDF } = await import("jspdf");
@@ -250,6 +252,32 @@ export const construirLocalQuotePDF = async ({
     11,
     "right",
   );
+
+  // Observaciones: se parten al ancho y paginan línea a línea.
+  if (notes?.trim()) {
+    y += 14;
+    doc.setFontSize(10);
+    doc.setFont("helvetica", "bold");
+    doc.setTextColor(...darkGray);
+    if (y + 12 > PAGE_BOTTOM) {
+      doc.addPage();
+      y = 20;
+    }
+    doc.text("OBSERVACIONES:", 20, y);
+    doc.setFont("helvetica", "normal");
+    y += 6;
+    for (const linea of wrapText(notes, medir, 10, RIGHT - 20 - 5)) {
+      if (y > PAGE_BOTTOM) {
+        doc.addPage();
+        y = 20;
+        doc.setFontSize(10);
+        doc.setFont("helvetica", "normal");
+        doc.setTextColor(...darkGray);
+      }
+      doc.text(linea, 20, y);
+      y += 5;
+    }
+  }
 
   return {
     bytes: new Uint8Array(doc.output("arraybuffer")),

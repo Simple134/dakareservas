@@ -1,7 +1,11 @@
 import { aPesos } from "@/src/lib/locales/moneda";
-import { redondeo2 } from "@/src/lib/presupuesto/calculo";
+import { PREFIJO_CATEGORIA, redondeo2 } from "@/src/lib/presupuesto/calculo";
 import type { InvoiceItem } from "@/src/types/erp";
-import type { CategoriaPresupuesto } from "@/src/types/presupuesto";
+import type {
+  CategoriaPresupuesto,
+  Presupuesto,
+  PresupuestoCalculado,
+} from "@/src/types/presupuesto";
 
 export interface AvancePartida {
   facturado: number;
@@ -89,12 +93,12 @@ export const importeLinea = (el: {
   (Number(el.quantity) || 0) *
   (Number(el.priceAfterVariation ?? el.price) || 0);
 
-const vigentes = (facturas: InvoiceItem[]) =>
-  facturas.filter(
-    (f) =>
-      (!f.type || f.type === "INVOICE") &&
-      !ESTADOS_EXCLUIDOS.has(String(f.state).toUpperCase()),
-  );
+/** Factura que cuenta: sin cotizaciones ni estados anulados. */
+export const esVigente = (f: { type?: string; state?: string }) =>
+  (!f.type || f.type === "INVOICE") &&
+  !ESTADOS_EXCLUIDOS.has(String(f.state).toUpperCase());
+
+const vigentes = (facturas: InvoiceItem[]) => facturas.filter(esVigente);
 
 /**
  * Facturado, cobrado y gastado por partida, en pesos (las facturas en USD se
@@ -178,4 +182,73 @@ export function avancePorPartida({
     grupo.gastado = redondeo2(grupo.gastado);
   }
   return { porCategoria, totales, sinPartida };
+}
+
+export interface ResumenEjecucion {
+  presupuestado: number;
+  /** Gastado en partidas más compras sin partida, en pesos. */
+  ejecutado: number;
+  /** Presupuestado − ejecutado; negativo es pérdida. */
+  diferencia: number;
+  excedidas: number;
+  sinPartida: number;
+}
+
+/**
+ * Presupuesto contra gasto real del proyecto, en pesos. El presupuesto en USD
+ * se lleva a pesos con la misma tasa fija que las facturas para no restar
+ * monedas distintas. `extras` son categorías guardadas fuera del presupuesto
+ * por partidas; también entran en `avance`.
+ */
+export function resumenEjecucion({
+  presupuesto,
+  total,
+  importes,
+  avance,
+  extras = [],
+}: {
+  presupuesto: Pick<Presupuesto, "moneda">;
+  /** Total presupuestado (directos + indirectos) en la moneda del presupuesto. */
+  total: number;
+  /** Importe por id de categoría (`pres-…`) en la moneda del presupuesto. */
+  importes: Record<string, number>;
+  avance: Avance;
+  extras?: CategoriaPresupuesto[];
+}): ResumenEjecucion {
+  const aDop = (n: number) => aPesos(n, presupuesto.moneda);
+  const todos = { ...importes };
+  let presupuestado = aDop(total);
+  for (const c of extras) {
+    todos[c.id] = Number(c.amount) || 0;
+    presupuestado += aDop(todos[c.id]);
+  }
+  const excedidas = Object.entries(todos).filter(
+    ([id, importe]) =>
+      (avance.porCategoria[id]?.gastado ?? 0) > aDop(importe) + 0.005,
+  ).length;
+  const ejecutado = redondeo2(
+    avance.totales.gastado + avance.sinPartida.gastado,
+  );
+  presupuestado = redondeo2(presupuestado);
+  return {
+    presupuestado,
+    ejecutado,
+    diferencia: redondeo2(presupuestado - ejecutado),
+    excedidas,
+    sinPartida: avance.sinPartida.gastado,
+  };
+}
+
+/** Importe por id de categoría (`pres-…`) de un presupuesto ya calculado. */
+export function importesPorCategoria(
+  p: Presupuesto,
+  calc: PresupuestoCalculado,
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const z of p.zonas)
+    for (const x of z.partidas)
+      out[`${PREFIJO_CATEGORIA}${x.id}`] = calc.partidas[x.id] ?? 0;
+  for (const i of p.indirectos)
+    out[`${PREFIJO_CATEGORIA}ind-${i.id}`] = calc.indirectos[i.id] ?? 0;
+  return out;
 }

@@ -10,8 +10,8 @@ import { ProjectSummary } from "@/src/hooks/useDashboardMetrics";
  * («La Vega, República Dominicana») aunque `metadata.location` existe, el
  * margen era la constante 20 %, y el progreso era `completionPercentage + 25`
  * sobre un valor que siempre llegaba en 0 — todos los proyectos mostraban 25 %.
- * Ahora la barra mide lo cobrado sobre el presupuesto: el mismo criterio que
- * usan BudgetModule y la barra de progreso de la ficha del proyecto.
+ * Ahora la barra mide lo gastado (compras vigentes) sobre el presupuesto en
+ * pesos: el mismo criterio que el KPI «Avance ejecutado» de la ficha.
  */
 
 const ESTADO: Record<
@@ -30,9 +30,12 @@ interface ProjectCardProps {
 
 export function ProjectCard({ project, onSelect }: ProjectCardProps) {
   const estado = ESTADO[project.status];
-  const consumo = project.consumption;
+  // Avance ejecutado: gastado (compras del proyecto) sobre el presupuesto.
+  const consumo =
+    project.budget > 0 ? (project.spent / project.budget) * 100 : null;
+  const excedido = consumo !== null && consumo > 100;
   // El sobrecoste se avisa en la escala de estado, nunca con el oro de marca.
-  const tensión = consumo !== null && consumo >= 90;
+  const tensión = consumo !== null && consumo >= 90 && !excedido;
 
   return (
     <button
@@ -70,23 +73,27 @@ export function ProjectCard({ project, onSelect }: ProjectCardProps) {
 
       <div className="mt-4 px-4">
         <div className="flex items-baseline justify-between gap-2">
-          <span className="text-[0.75rem] text-ink-2">Avance cobrado</span>
+          <span className="text-[0.75rem] text-ink-2">Avance ejecutado</span>
           <span
             className={cn(
               "tabular text-[0.75rem] font-semibold",
-              tensión ? "text-warning" : "text-ink",
+              excedido ? "text-danger" : tensión ? "text-warning" : "text-ink",
             )}
           >
-            {consumo === null ? "Sin presupuesto" : percent(consumo, 0)}
+            {consumo === null
+              ? "Sin presupuesto"
+              : excedido
+                ? `Excedido · ${percent(consumo, 0)}`
+                : percent(consumo, 0)}
           </span>
         </div>
         <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-paper-3">
           <div
             className={cn(
               "h-full rounded-full",
-              tensión ? "bg-warning" : "bg-ink-2",
+              excedido ? "bg-danger" : tensión ? "bg-warning" : "bg-ink-2",
             )}
-            style={{ width: `${consumo ?? 0}%` }}
+            style={{ width: `${Math.min(consumo ?? 0, 100)}%` }}
           />
         </div>
       </div>

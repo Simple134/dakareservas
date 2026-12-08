@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type { AppData } from "@/src/types/erp";
 import { archivarPagoDeReserva } from "@/src/lib/locales/pagosReserva";
+import { fetchAdmin } from "@/src/lib/locales/fetchAdmin";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -135,7 +136,7 @@ export function LocalReservaModal({
     if (reservaStatus === reservaData.status) return;
     setSavingReserva(true);
     try {
-      const res = await fetch("/api/erp/appData", {
+      const res = await fetchAdmin("/api/erp/appData", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -163,7 +164,7 @@ export function LocalReservaModal({
     if (newStatus === currentStatus) return;
     setSavingPayment(payment.id);
     try {
-      const res = await fetch("/api/erp/appData", {
+      const res = await fetchAdmin("/api/erp/appData", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

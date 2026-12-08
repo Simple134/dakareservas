@@ -9,7 +9,8 @@ import { useBancos } from "@/src/lib/locales/useBancos";
 import { ConfirmDialog } from "@/src/components/ui/confirm-dialog";
 import { FieldError, Modal, ModalSection } from "@/src/components/ui/modal";
 import { PlanDePagoEditor } from "@/src/components/projects/PlanDePagoEditor";
-import type { Atraso, PlanGuardado } from "@/src/lib/locales/atraso";
+import type { PlanGuardado } from "@/src/lib/locales/atraso";
+import type { CuentaLocal } from "@/src/lib/locales/receivables";
 import type { AppData } from "@/src/types/erp";
 import {
   TASA_USD_DOP,
@@ -25,7 +26,9 @@ import {
   estadoDeCuentaDeLocal,
   fechaCorta,
   importe,
+  reciboEnUso,
   siguienteRecibo,
+  type RecibosDeReserva,
   type FilaEstado,
   type LocalPayment,
   type MetodoPago,
@@ -36,6 +39,7 @@ import {
   archivarPagoDeReserva,
   editarPagoDeReserva,
 } from "@/src/lib/locales/pagosReserva";
+import { fetchAdmin } from "@/src/lib/locales/fetchAdmin";
 
 const NUEVO_BANCO = "__nuevo__";
 
@@ -64,10 +68,23 @@ interface LocalPaymentsModalProps {
   /** Un pago de la reserva se archivó: el padre lo saca de su lista. */
   onPagoEliminado: (id: number) => void;
   plan?: PlanGuardado | null;
-  atraso?: Atraso | null;
+  cuenta?: CuentaLocal | null;
   /** El plan se guardó o se quitó: el padre vuelve a cargar los planes. */
   onPlanCambiado?: () => void;
 }
+
+const COMPROBANTES = [
+  { value: "recibo", label: "Recibo (numeración normal)" },
+  { value: "E31", label: "E31 · Crédito fiscal electrónico" },
+  { value: "E32", label: "E32 · Consumo electrónico" },
+] as const;
+type Comprobante = (typeof COMPROBANTES)[number]["value"];
+
+const TIPO_E: Record<"E31" | "E32", string> = {
+  E31: "TAX_CREDIT_ELECTRONIC",
+  E32: "CONSUMER_ELECTRONIC",
+};
+const esNumeroE = (doc: string) => /^E3[12]/i.test(doc.trim());
 
 const hoy = () => {
   const d = new Date();
@@ -77,6 +94,7 @@ const hoy = () => {
 
 const formularioVacio = () => ({
   documento: "",
+  comprobante: "recibo" as Comprobante,
   type: "cuota" as TipoPago,
   cuotaNumber: "",
   date: hoy(),
@@ -125,12 +143,21 @@ export function LocalPaymentsModal({
   onPagoActualizado,
   onPagoEliminado,
   plan = null,
-  atraso = null,
+  cuenta = null,
   onPlanCambiado,
 }: LocalPaymentsModalProps) {
   const [payments, setPayments] = useState<LocalPayment[]>(
     (local.data?.payments as LocalPayment[] | undefined) ?? [],
   );
+  const [recibos, setRecibos] = useState<RecibosDeReserva>(
+    (local.data?.recibos as RecibosDeReserva | undefined) ?? {},
+  );
+  // Asignación rápida de recibo desde la tabla: la fila y el texto en edición.
+  const [reciboRapido, setReciboRapido] = useState<{
+    fila: FilaEstado;
+    valor: string;
+    error: string;
+  } | null>(null);
   const [formAbierto, setFormAbierto] = useState(false);
   const [editando, setEditando] = useState<Edicion | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -152,8 +179,8 @@ export function LocalPaymentsModal({
   } | null>(null);
 
   const localActual = useMemo(
-    () => ({ ...local, data: { ...local.data, payments } }),
-    [local, payments],
+    () => ({ ...local, data: { ...local.data, payments, recibos } }),
+    [local, payments, recibos],
   );
   const estado = useMemo(
     () => estadoDeCuentaDeLocal(localActual, reservas, pagos, clientes),
@@ -177,6 +204,7 @@ export function LocalPaymentsModal({
             data: {
               ...local.data,
               payments: payments.filter((p) => p.id !== editando.id),
+              recibos,
             },
           }
         : localActual,
@@ -195,6 +223,7 @@ export function LocalPaymentsModal({
     reservas,
     pagos,
     clientes,
+    recibos,
   ]);
 
   const { tasa: tasaDia } = useTasaDelDia(formAbierto);
@@ -263,6 +292,7 @@ export function LocalPaymentsModal({
       setEditando({ origen: "manual", id: pago.id });
       setForm({
         documento: pago.documento ?? "",
+        comprobante: "recibo",
         type: pago.type,
         cuotaNumber: pago.cuotaNumber ? String(pago.cuotaNumber) : "",
         date: pago.date,
@@ -279,6 +309,7 @@ export function LocalPaymentsModal({
       setEditando({ origen: "reserva", id: pago.id });
       setForm({
         ...formularioVacio(),
+        documento: fila.documento,
         date: String(pago.data?.created_at ?? "").slice(0, 10) || hoy(),
         amount: String(pago.data?.amount ?? ""),
         currency: fila.moneda,
@@ -301,21 +332,97 @@ export function LocalPaymentsModal({
     if (editando) formRef.current?.scrollIntoView({ block: "nearest" });
   }, [editando]);
 
-  const guardarLista = async (lista: LocalPayment[]) => {
-    const res = await fetch("/api/erp/appData", {
+  /**
+   * Aplica un cambio sobre el local recién leído, no sobre el estado del modal:
+   * otra sesión pudo agregar pagos o recibos mientras éste estaba abierto.
+   * `cambioRecibos` va por clave y el servidor lo mezcla (valor vacío = borrar).
+   */
+  const guardarLocal = async (
+    editar: (pagos: LocalPayment[]) => LocalPayment[],
+    cambioRecibos?: RecibosDeReserva,
+  ) => {
+    const lectura = await fetchAdmin(
+      `/api/erp/appData?${new URLSearchParams({ type: "locales", appId: String(local.appId) })}`,
+    );
+    if (!lectura.ok) throw new Error(`appData ${lectura.status}`);
+    const cuerpo = await lectura.json();
+    const filas: AppData[] = Array.isArray(cuerpo) ? cuerpo : cuerpo.appData;
+    const fresco = filas.find((l) => l.id === local.id);
+    if (!fresco) throw new Error("local no encontrado");
+    const lista = editar((fresco.data?.payments as LocalPayment[]) ?? []);
+    const res = await fetchAdmin("/api/erp/appData", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         id: local.id,
         appId: local.appId,
         type: local.type,
-        data: { payments: lista },
+        data: {
+          payments: lista,
+          ...(cambioRecibos && { recibos: cambioRecibos }),
+        },
         strategy: "merge",
       }),
     });
     if (!res.ok) throw new Error(`appData ${res.status}`);
-    setPayments(lista);
-    onSaved({ ...local, data: { ...local.data, payments: lista } });
+    const guardado = (await res.json()) as AppData;
+    setPayments((guardado.data?.payments as LocalPayment[]) ?? lista);
+    setRecibos((guardado.data?.recibos as RecibosDeReserva) ?? {});
+    onSaved(guardado);
+  };
+
+  /** El recibo ya lo usa otro pago del proyecto. Un recibo que no cambia no se discute. */
+  const reciboRepetido = (
+    doc: string,
+    original: string,
+    propio: { pagoId?: string; clave?: string },
+  ) =>
+    doc !== "" &&
+    doc !== original &&
+    reciboEnUso(
+      locales.map((l) => (l.id === local.id ? localActual : l)),
+      doc,
+      { filaLocal: local.id, ...propio },
+    );
+
+  const guardarReciboRapido = async () => {
+    if (!reciboRapido) return;
+    const { fila } = reciboRapido;
+    const valor = reciboRapido.valor.trim();
+    if (!valor)
+      return setReciboRapido({ ...reciboRapido, error: "Escribe el número." });
+    if (
+      reciboRepetido(valor, fila.documento, {
+        pagoId: fila.pagoId ?? undefined,
+        clave: fila.claveReserva ?? undefined,
+      })
+    )
+      return setReciboRapido({
+        ...reciboRapido,
+        error: `El recibo ${valor} ya está en uso.`,
+      });
+    setGuardando(true);
+    try {
+      if (fila.pagoId)
+        await guardarLocal((lista) =>
+          lista.map((p) =>
+            p.id === fila.pagoId ? { ...p, documento: valor } : p,
+          ),
+        );
+      else if (fila.claveReserva)
+        await guardarLocal((lista) => lista, { [fila.claveReserva]: valor });
+      else throw new Error("sin clave");
+      setReciboRapido(null);
+      setAviso({ tipo: "ok", texto: `Recibo ${valor} asignado.` });
+    } catch (error) {
+      console.error("Error al guardar el recibo:", error);
+      setReciboRapido({
+        ...reciboRapido,
+        error: "No se pudo guardar el recibo. Intenta de nuevo.",
+      });
+    } finally {
+      setGuardando(false);
+    }
   };
 
   const validar = () => {
@@ -332,18 +439,49 @@ export function LocalPaymentsModal({
         e.tasa = "La tasa debe ser un número mayor que cero.";
     }
     const doc = form.documento.trim();
-    const idPropio = editando?.origen === "manual" ? editando.id : null;
-    const repetido =
-      !esReserva &&
-      doc &&
-      locales.some((l) =>
-        (
-          (l.id === local.id ? payments : l.data?.payments) as
-            LocalPayment[] | undefined
-        )?.some((p) => p.documento === doc && p.id !== idPropio),
-      );
-    if (repetido) e.documento = `El recibo ${doc} ya está en uso.`;
+    // Con E31/E32 el número se reserva al guardar y reemplaza al recibo.
+    const reservaE = form.comprobante !== "recibo" && !esNumeroE(doc);
+    const original =
+      editando?.origen === "manual"
+        ? (payments.find((p) => p.id === editando.id)?.documento ?? "")
+        : editando?.origen === "reserva"
+          ? (estado.filas.find((f) => f.appDataId === editando.id)?.documento ??
+            "")
+          : "";
+    const clave =
+      editando?.origen === "reserva"
+        ? (pagos.find((p) => p.id === editando.id)?.data?.id as
+            string | undefined)
+        : undefined;
+    if (
+      !reservaE &&
+      reciboRepetido(doc, original, {
+        pagoId: editando?.origen === "manual" ? editando.id : undefined,
+        clave: clave ? String(clave) : undefined,
+      })
+    )
+      e.documento = `El recibo ${doc} ya está en uso en este proyecto.`;
     return e;
+  };
+
+  /**
+   * El número del recibo; con E31/E32 lo reserva el servidor. Se llama justo
+   * antes de guardar, y el número reservado queda en el formulario: si el
+   * guardado falla, el reintento lo reutiliza en vez de gastar otro.
+   */
+  const resolverDocumento = async (): Promise<string> => {
+    const doc = form.documento.trim();
+    if (form.comprobante === "recibo" || esNumeroE(doc)) return doc;
+    const res = await fetchAdmin("/api/erp/fiscalNumerals/next", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type: TIPO_E[form.comprobante] }),
+    });
+    const cuerpo = await res.json().catch(() => ({}));
+    if (!res.ok || !cuerpo.numero)
+      throw new Error(`numeroE:${cuerpo?.error ?? res.status}`);
+    cambiar("documento", String(cuerpo.numero));
+    return String(cuerpo.numero);
   };
 
   const registrarPago = async (ev: React.FormEvent) => {
@@ -360,6 +498,7 @@ export function LocalPaymentsModal({
         if (!original) throw new Error("pago");
         // La hora se conserva: solo cambia el día.
         const hora = String(original.data?.created_at ?? "").slice(10);
+        const documento = await resolverDocumento();
         const actualizado = await editarPagoDeReserva(original, {
           amount: Number(form.amount),
           currency: form.currency,
@@ -367,6 +506,10 @@ export function LocalPaymentsModal({
           created_at: `${form.date}${hora || "T12:00:00.000Z"}`,
         });
         onPagoActualizado(actualizado);
+        const clave = original.data?.id ? String(original.data.id) : null;
+        if (clave && documento !== (recibos[clave] ?? "")) {
+          await guardarLocal((lista) => lista, { [clave]: documento });
+        }
         cerrarFormulario();
         setAviso({ tipo: "ok", texto: "Pago actualizado." });
         return;
@@ -389,6 +532,7 @@ export function LocalPaymentsModal({
         receipt_url = datos.file?.public || datos.file?.url;
       }
 
+      const documento = await resolverDocumento();
       const cuota = Number(form.cuotaNumber) || undefined;
       const pago: LocalPayment = {
         id:
@@ -414,16 +558,16 @@ export function LocalPaymentsModal({
             cliente: estado.cliente?.nombre,
           }),
         metodo: form.metodo as MetodoPago,
-        ...(form.documento.trim() && { documento: form.documento.trim() }),
+        ...(documento && { documento }),
         ...(form.type === "cuota" && cuota && { cuotaNumber: cuota }),
         ...(form.cuenta.trim() && { cuenta: form.cuenta.trim() }),
         ...(otraMonedaPago && { tasa: Number(form.tasa) }),
         ...(receipt_url && { receipt_url }),
       };
-      await guardarLista(
+      await guardarLocal((lista) =>
         anterior
-          ? payments.map((p) => (p.id === anterior.id ? pago : p))
-          : [...payments, pago],
+          ? lista.map((p) => (p.id === anterior.id ? pago : p))
+          : [...lista, pago],
       );
       const verbo = anterior ? "actualizado" : "registrado";
       cerrarFormulario();
@@ -440,7 +584,9 @@ export function LocalPaymentsModal({
         texto:
           error instanceof Error && error.message === "comprobante"
             ? "No se pudo subir el comprobante. El pago no se guardó; intenta de nuevo o guárdalo sin archivo."
-            : "No se pudo guardar el pago. Revisa la conexión e intenta de nuevo.",
+            : error instanceof Error && error.message.startsWith("numeroE:")
+              ? `No se pudo reservar el número del comprobante (${error.message.slice(8)}). El pago no se guardó.`
+              : "No se pudo guardar el pago. Revisa la conexión e intenta de nuevo.",
       });
     } finally {
       setGuardando(false);
@@ -452,7 +598,9 @@ export function LocalPaymentsModal({
     setEliminando(true);
     try {
       if (porEliminar.pagoId) {
-        await guardarLista(payments.filter((p) => p.id !== porEliminar.pagoId));
+        await guardarLocal((lista) =>
+          lista.filter((p) => p.id !== porEliminar.pagoId),
+        );
       } else {
         const pago = pagos.find((p) => p.id === porEliminar.appDataId);
         if (!pago) throw new Error("pago");
@@ -647,18 +795,40 @@ export function LocalPaymentsModal({
             >
               <ModalSection title={editando ? "Editar pago" : "Nuevo pago"}>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  {!esReserva && (
-                    <Campo label="Recibo" error={errores.documento}>
-                      {(id) => (
+                  <Campo label="Tipo de comprobante">
+                    {(id) => (
+                      <NativeSelect
+                        id={id}
+                        value={form.comprobante}
+                        onChange={(e) => cambiar("comprobante", e.target.value)}
+                      >
+                        {COMPROBANTES.map((c) => (
+                          <option key={c.value} value={c.value}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </NativeSelect>
+                    )}
+                  </Campo>
+                  <Campo label="Número de recibo" error={errores.documento}>
+                    {(id) => (
+                      <>
                         <Input
                           id={id}
                           value={form.documento}
                           onChange={(e) => cambiar("documento", e.target.value)}
                           state={errores.documento ? "error" : "idle"}
                         />
-                      )}
-                    </Campo>
-                  )}
+                        {form.comprobante !== "recibo" &&
+                          !esNumeroE(form.documento) && (
+                            <p className="mt-1 text-[0.75rem] text-ink-3">
+                              Al guardar se reserva el número {form.comprobante}{" "}
+                              y reemplaza este recibo.
+                            </p>
+                          )}
+                      </>
+                    )}
+                  </Campo>
                   <Campo label="Fecha del pago" error={errores.date}>
                     {(id) => (
                       <Input
@@ -1024,7 +1194,87 @@ export function LocalPaymentsModal({
                   {estado.filas.map((f, i) => (
                     <tr key={f.pagoId ?? `reserva-${i}`}>
                       <td className="tabular whitespace-nowrap px-3 py-2 text-ink">
-                        {f.documento || "Sin recibo"}
+                        {reciboRapido?.fila === f ? (
+                          <div className="space-y-1">
+                            <div className="flex gap-1">
+                              <Input
+                                aria-label="Número de recibo"
+                                value={reciboRapido.valor}
+                                autoFocus
+                                className="h-8 w-40"
+                                onChange={(e) =>
+                                  setReciboRapido({
+                                    ...reciboRapido,
+                                    valor: e.target.value,
+                                    error: "",
+                                  })
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    guardarReciboRapido();
+                                  }
+                                }}
+                              />
+                              <Button
+                                size="sm"
+                                onClick={guardarReciboRapido}
+                                disabled={guardando}
+                              >
+                                Guardar
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => setReciboRapido(null)}
+                              >
+                                Cancelar
+                              </Button>
+                            </div>
+                            <FieldError>{reciboRapido.error}</FieldError>
+                          </div>
+                        ) : f.documento ? (
+                          <>
+                            {f.documento}
+                            {(f.appDataId ?? 0) < 0 && (
+                              <Button
+                                variant="ghost"
+                                size="iconSm"
+                                aria-label={`Cambiar el recibo ${f.documento}`}
+                                onClick={() =>
+                                  setReciboRapido({
+                                    fila: f,
+                                    valor: f.documento,
+                                    error: "",
+                                  })
+                                }
+                                disabled={ocupado}
+                              >
+                                <Pencil className="h-3.5 w-3.5" aria-hidden />
+                              </Button>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            <span className="font-medium text-warning">
+                              Sin recibo
+                            </span>{" "}
+                            <button
+                              type="button"
+                              className="text-[0.75rem] text-gold underline underline-offset-2 hover:text-gold-strong"
+                              disabled={ocupado}
+                              onClick={() =>
+                                setReciboRapido({
+                                  fila: f,
+                                  valor: reciboSugerido,
+                                  error: "",
+                                })
+                              }
+                            >
+                              Asignar
+                            </button>
+                          </>
+                        )}
                       </td>
                       <td className="tabular whitespace-nowrap px-3 py-2 text-ink-2">
                         {fechaCorta(f.fecha)}
@@ -1096,7 +1346,7 @@ export function LocalPaymentsModal({
               localId={Number(local.data?.id)}
               moneda={estado.moneda}
               plan={plan}
-              atraso={atraso}
+              cuenta={cuenta}
               onCambio={onPlanCambiado}
             />
           )}

@@ -56,8 +56,7 @@ export function usePresupuestoDivision(
         const d = await res.json();
         const division = Array.isArray(d) ? d[0] : d;
         const presupuesto = division?.metadata?.presupuesto as
-          | Presupuesto
-          | undefined;
+          Presupuesto | undefined;
         const guardadas = division?.metadata?.budgetCategories;
         const categorias = Array.isArray(guardadas)
           ? (guardadas as CategoriaPresupuesto[])

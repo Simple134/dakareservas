@@ -6,7 +6,15 @@ import {
   aplicarCambio,
   useAppDataRealtime,
 } from "@/src/hooks/useAppDataRealtime";
-import { FileText, Pencil, CreditCard, BookOpen, X } from "lucide-react";
+import {
+  FileText,
+  Pencil,
+  CreditCard,
+  BookOpen,
+  X,
+  Plus,
+  Trash2,
+} from "lucide-react";
 import { Badge } from "@/src/components/ui/badge";
 import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
@@ -19,9 +27,26 @@ import { EditLocalModal } from "@/src/components/projects/EditLocalModal";
 import { LocalPaymentsModal } from "@/src/components/projects/LocalPaymentsModal";
 import { LocalReservaModal } from "@/src/components/projects/LocalReservaModal";
 import type { AppData } from "@/src/types/erp";
-import { cuentaDeLocal } from "@/src/lib/locales/receivables";
+import { AlertaAtraso } from "@/src/components/projects/AlertaAtraso";
+import { AddLocalModal } from "@/src/components/projects/AddLocalModal";
+import { ConfirmDialog } from "@/src/components/ui/confirm-dialog";
+import {
+  avisosDeCuenta,
+  cuentaDeLocal,
+  estadoPlanDe,
+  textoCuotaDelMes,
+  textoNoCalculable,
+} from "@/src/lib/locales/receivables";
+import { leerPlanes } from "@/src/lib/locales/planes";
+
+const normalizar = (t: unknown) =>
+  String(t ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
 import { useCuentasLocales } from "@/src/hooks/useCuentasLocales";
 import { esPagoEliminado } from "@/src/lib/locales/pagosReserva";
+import { fetchAdmin } from "@/src/lib/locales/fetchAdmin";
 
 interface LocalesSectionProps {
   projectName: string;
@@ -47,6 +72,7 @@ export function LocalesSection({
   const {
     cuentas: cuentasAtraso,
     planes,
+    planesError,
     reintentar: recargarAtraso,
   } = useCuentasLocales(uniqueId);
 
@@ -58,6 +84,20 @@ export function LocalesSection({
   const [maxPrice, setMaxPrice] = useState<string>("");
   const [minArea, setMinArea] = useState<string>("");
   const [maxArea, setMaxArea] = useState<string>("");
+  const [filtroPlan, setFiltroPlan] = useState<
+    "todos" | "atraso" | "pendiente" | "sinPlan"
+  >("todos");
+
+  // Con una carga fallida las listas pueden estar incompletas: no se borra nada.
+  const [errorCarga, setErrorCarga] = useState(false);
+  const [agregando, setAgregando] = useState(false);
+  const [porEliminar, setPorEliminar] = useState<AppData | null>(null);
+  const [verificando, setVerificando] = useState(false);
+  const [eliminando, setEliminando] = useState(false);
+  const [avisoLocales, setAvisoLocales] = useState<{
+    tipo: "ok" | "error";
+    texto: string;
+  } | null>(null);
 
   // Dialog state
   const [quotationDialog, setQuotationDialog] = useState<{
@@ -85,8 +125,8 @@ export function LocalesSection({
 
     const fetchByType = async (type: string): Promise<AppData[]> => {
       const params = new URLSearchParams({ type, appId: uniqueId });
-      const res = await fetch(`/api/erp/appData?${params.toString()}`);
-      if (!res.ok) return [];
+      const res = await fetchAdmin(`/api/erp/appData?${params.toString()}`);
+      if (!res.ok) throw new Error(`appData ${type}: ${res.status}`);
       const data = await res.json();
       if (data.appData && Array.isArray(data.appData)) return data.appData;
       if (Array.isArray(data)) return data;
@@ -104,8 +144,12 @@ export function LocalesSection({
         setReservasData(reservas);
         setPaymentsData(payments.filter((p) => !esPagoEliminado(p)));
         setClientesData(clientes);
+        setErrorCarga(false);
       })
-      .catch((err) => console.error("Error fetching locales data:", err));
+      .catch((err) => {
+        console.error("Error fetching locales data:", err);
+        setErrorCarga(true);
+      });
   }, [uniqueId]);
 
   // Los cambios hechos desde otra sesión llegan por Realtime.
@@ -128,11 +172,34 @@ export function LocalesSection({
 
   const getFilteredLocales = () =>
     localesData.filter((local) => {
-      if (searchTerm && !local.data?.id?.toString().includes(searchTerm))
-        return false;
+      if (searchTerm) {
+        const q = normalizar(searchTerm.trim());
+        const cliente = cuentaDeLocal(
+          local,
+          reservasData,
+          paymentsData,
+          clientesData,
+        ).cliente;
+        const hay = [local.data?.id, local.data?.name, cliente].some((v) =>
+          normalizar(v).includes(q),
+        );
+        if (!hay) return false;
+      }
+      if (filtroPlan !== "todos") {
+        const c = cuentasAtraso.find(
+          (c) => c.localId === Number(local.data?.id),
+        );
+        if (!c) return false;
+        if (
+          filtroPlan === "pendiente"
+            ? !textoCuotaDelMes(c)
+            : estadoPlanDe(c) !== filtroPlan
+        )
+          return false;
+      }
       if (
         selectedLevel !== "all" &&
-        local.data?.level.toString() !== selectedLevel
+        local.data?.level?.toString() !== selectedLevel
       )
         return false;
       if (selectedStatus !== "all" && local.data?.status !== selectedStatus)
@@ -224,10 +291,81 @@ export function LocalesSection({
     recargarAtraso();
   };
 
+  /** Motivo por el que un local no se puede borrar, o `null` si no tiene nada colgado. */
+  const motivoDeBloqueo = async (local: AppData): Promise<string | null> => {
+    if (errorCarga)
+      return "Los datos del proyecto no cargaron completos. Recarga la página antes de eliminar.";
+    const id = String(local.data?.id);
+    const reservas = reservasData.filter(
+      (r) => String(r.data?.locales_id) === id,
+    );
+    if (reservas.length > 0)
+      return `El local ${id} tiene ${reservas.length} ${reservas.length === 1 ? "reserva" : "reservas"}. Cancela o reasigna la reserva antes de eliminarlo.`;
+    const manuales = (local.data?.payments as unknown[] | undefined) ?? [];
+    if (manuales.length > 0)
+      return `El local ${id} tiene ${manuales.length} ${manuales.length === 1 ? "pago registrado" : "pagos registrados"}. Un local con pagos no se elimina.`;
+    // Si no se puede leer la lista de planes no se sabe: se trata como bloqueado.
+    let planes;
+    try {
+      planes = (await leerPlanes()).planes;
+    } catch {
+      return "No se pudo verificar si el local tiene plan de pago. Intenta de nuevo.";
+    }
+    if (planes.some((p) => Number(p.local_id) === Number(id)))
+      return `El local ${id} tiene un plan de pago. Quítalo desde Pagos antes de eliminarlo.`;
+    return null;
+  };
+
+  const pedirEliminar = async (local: AppData) => {
+    setAvisoLocales(null);
+    setVerificando(true);
+    try {
+      const motivo = await motivoDeBloqueo(local);
+      if (motivo) setAvisoLocales({ tipo: "error", texto: motivo });
+      else setPorEliminar(local);
+    } finally {
+      setVerificando(false);
+    }
+  };
+
+  const eliminarLocal = async () => {
+    if (!porEliminar) return;
+    setEliminando(true);
+    try {
+      const res = await fetchAdmin(`/api/erp/appData?id=${porEliminar.id}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        const cuerpo = await res.json().catch(() => ({}));
+        throw new Error(
+          res.status === 409 ? cuerpo.error : `appData ${res.status}`,
+        );
+      }
+      setLocalesData((prev) => prev.filter((l) => l.id !== porEliminar.id));
+      setAvisoLocales({
+        tipo: "ok",
+        texto: `Local ${porEliminar.data?.id} eliminado.`,
+      });
+    } catch (error) {
+      console.error("Error al eliminar el local:", error);
+      setAvisoLocales({
+        tipo: "error",
+        texto:
+          error instanceof Error && !error.message.startsWith("appData")
+            ? error.message
+            : "No se pudo eliminar el local. Intenta de nuevo.",
+      });
+    } finally {
+      setEliminando(false);
+      setPorEliminar(null);
+    }
+  };
+
   const filtered = getFilteredLocales();
 
   const filtrosActivos =
     Boolean(searchTerm) ||
+    filtroPlan !== "todos" ||
     selectedLevel !== "all" ||
     selectedStatus !== "all" ||
     Boolean(minPrice) ||
@@ -237,6 +375,7 @@ export function LocalesSection({
 
   const limpiarFiltros = () => {
     setSearchTerm("");
+    setFiltroPlan("todos");
     setSelectedLevel("all");
     setSelectedStatus("all");
     setMinPrice("");
@@ -251,6 +390,23 @@ export function LocalesSection({
   return (
     <>
       <div className="space-y-4">
+        <AlertaAtraso
+          planesError={planesError}
+          cuentas={cuentasAtraso}
+          onVerAtrasados={() => setFiltroPlan("atraso")}
+        />
+        {avisoLocales && (
+          <p
+            role={avisoLocales.tipo === "error" ? "alert" : "status"}
+            className={
+              avisoLocales.tipo === "error"
+                ? "rounded-[8px] bg-danger-soft px-3 py-2 text-[0.8125rem] text-danger"
+                : "rounded-[8px] bg-success-soft px-3 py-2 text-[0.8125rem] text-success"
+            }
+          >
+            {avisoLocales.texto}
+          </p>
+        )}
         {/* Los cuatro recuentos eran bloques de color entero — verde, ámbar,
             azul y rojo a la vez, con la cifra del mismo tono que el fondo. El
             estado lo lleva el punto de la etiqueta, no la superficie. */}
@@ -297,16 +453,22 @@ export function LocalesSection({
               className="flex-1"
               value={searchTerm}
               onValueChange={setSearchTerm}
-              placeholder="Buscar por número de local…"
+              placeholder="Buscar por número, nombre o cliente…"
             />
             <p className="tabular shrink-0 text-[0.75rem] text-ink-3">
               {filtrosActivos
                 ? `${filtered.length} de ${localesData.length}`
                 : `${localesData.length} locales`}
             </p>
+            {uniqueId && (
+              <Button size="sm" onClick={() => setAgregando(true)}>
+                <Plus className="mr-1.5 h-3.5 w-3.5" aria-hidden />
+                Agregar local
+              </Button>
+            )}
           </div>
 
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-5">
             <SelectField
               label="Nivel"
               value={selectedLevel}
@@ -332,6 +494,19 @@ export function LocalesSection({
               <option value="RESERVADO">Reservado</option>
               <option value="VENDIDO">Vendido</option>
               <option value="BLOQUEADO">Bloqueado</option>
+            </SelectField>
+
+            <SelectField
+              label="Plan de pago"
+              value={filtroPlan}
+              onChange={(e) =>
+                setFiltroPlan(e.target.value as typeof filtroPlan)
+              }
+            >
+              <option value="todos">Todos</option>
+              <option value="atraso">Solo atrasados</option>
+              <option value="pendiente">Pendientes este mes</option>
+              <option value="sinPlan">Sin plan</option>
             </SelectField>
 
             <div>
@@ -393,17 +568,24 @@ export function LocalesSection({
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filtered.map((local) => {
             // Mismo cálculo que la pestaña «Por cobrar»: las cifras no pueden diferir.
-            const cuenta = cuentaDeLocal(local, reservasData, paymentsData);
+            const cuenta = cuentaDeLocal(
+              local,
+              reservasData,
+              paymentsData,
+              clientesData,
+            );
             const paidByCurrency = cuenta.recibido;
             const totalValue = local.data?.total_value || 0;
             const reserva = getReservaForLocal(local);
             const paymentCurrency = cuenta.moneda;
             const paidPct = Math.round(cuenta.progreso);
             const showPayments = hasPaymentsView(local.data?.status);
-            const atraso =
-              cuentasAtraso.find((c) => c.localId === cuenta.localId)?.atraso ??
-              null;
-            const atrasado = atraso?.enAtraso === true;
+            const cuentaPlan = cuentasAtraso.find(
+              (c) => c.localId === cuenta.localId,
+            );
+            const atraso = cuentaPlan?.atraso ?? null;
+            const estadoPlan = cuentaPlan ? estadoPlanDe(cuentaPlan) : null;
+            const atrasado = estadoPlan === "atraso";
 
             return (
               <div
@@ -424,12 +606,37 @@ export function LocalesSection({
                     <p className="text-[0.75rem] text-ink-3">
                       Nivel {local.data?.level}
                     </p>
-                    {atraso?.enAtraso && (
+                    {atraso?.enAtraso && estadoPlan === "atraso" && (
                       <span className="mt-1 inline-block rounded-[6px] border border-red-200 bg-red-50 px-2 py-0.5 text-[0.75rem] font-medium text-red-700">
                         Atrasado · {atraso.diasAtraso}{" "}
                         {atraso.diasAtraso === 1 ? "día" : "días"}
                       </span>
                     )}
+                    {cuentaPlan && textoCuotaDelMes(cuentaPlan) && (
+                      <span className="mt-1 ml-1 inline-block rounded-[6px] border border-warning bg-paper-2 px-2 py-0.5 text-[0.75rem] font-medium text-warning">
+                        Pendiente · {textoCuotaDelMes(cuentaPlan)}
+                      </span>
+                    )}
+                    {estadoPlan === "sinPlan" && (
+                      <span className="mt-1 inline-block rounded-[6px] border border-rule bg-paper-2 px-2 py-0.5 text-[0.75rem] font-medium text-ink-2">
+                        Sin plan de pago
+                      </span>
+                    )}
+                    {cuentaPlan?.atrasoNoCalculable && (
+                      <span className="mt-1 inline-block rounded-[6px] border border-warning bg-paper-2 px-2 py-0.5 text-[0.75rem] font-medium text-warning">
+                        No calculable:{" "}
+                        {textoNoCalculable[cuentaPlan.atrasoNoCalculable]}
+                      </span>
+                    )}
+                    {cuentaPlan &&
+                      avisosDeCuenta(cuentaPlan).map((aviso) => (
+                        <p
+                          key={aviso}
+                          className="mt-1 max-w-xs text-[0.75rem] text-warning"
+                        >
+                          {aviso}
+                        </p>
+                      ))}
                   </div>
                   <div className="flex items-center gap-1.5">
                     <Badge
@@ -445,6 +652,15 @@ export function LocalesSection({
                       title="Editar local"
                     >
                       <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      onClick={() => pedirEliminar(local)}
+                      disabled={verificando}
+                      className="p-1.5 text-ink-3 hover:text-danger hover:bg-paper/60 rounded-lg transition-colors disabled:opacity-50"
+                      title="Eliminar local"
+                      aria-label={`Eliminar el local ${local.data?.id}`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>
@@ -590,6 +806,39 @@ export function LocalesSection({
         )}
       </div>
 
+      {agregando && uniqueId && (
+        <AddLocalModal
+          appId={uniqueId}
+          locales={localesData}
+          onClose={() => setAgregando(false)}
+          onCreado={(nuevo) => {
+            setLocalesData((prev) =>
+              prev.some((l) => l.id === nuevo.id) ? prev : [...prev, nuevo],
+            );
+            setAgregando(false);
+            setAvisoLocales({
+              tipo: "ok",
+              texto: `Local ${nuevo.data?.id} creado.`,
+            });
+          }}
+        />
+      )}
+
+      <ConfirmDialog
+        open={porEliminar !== null}
+        title="Eliminar local"
+        description={
+          porEliminar
+            ? `Se elimina el local ${porEliminar.data?.id} (${nombreDeLocal(porEliminar.data)}) de este proyecto. No tiene reservas, pagos ni plan de pago.`
+            : ""
+        }
+        confirmLabel="Eliminar local"
+        pendingLabel="Eliminando…"
+        pending={eliminando}
+        onConfirm={eliminarLocal}
+        onCancel={() => setPorEliminar(null)}
+      />
+
       {/* Quotation Dialog */}
       <LocalQuotationDialog
         isOpen={quotationDialog.isOpen}
@@ -637,10 +886,10 @@ export function LocalesSection({
               (p) => p.local_id === Number(paymentsModal.local?.data?.id),
             ) ?? null
           }
-          atraso={
+          cuenta={
             cuentasAtraso.find(
               (c) => c.localId === Number(paymentsModal.local?.data?.id),
-            )?.atraso ?? null
+            ) ?? null
           }
           onPlanCambiado={recargarAtraso}
         />

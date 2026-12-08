@@ -2,7 +2,9 @@
  * Uso: npx tsx scripts/avance-check.ts */
 import {
   avancePorPartida,
+  importesPorCategoria,
   resolverPartida,
+  resumenEjecucion,
 } from "../src/lib/presupuesto/avance";
 import type { InvoiceItem } from "../src/types/erp";
 import type { CategoriaPresupuesto } from "../src/types/presupuesto";
@@ -127,6 +129,80 @@ igual(
   628,
 );
 igual("pagada completa", usd.porCategoria["pres-d"].cobrado, 628);
+
+// Diferencia contra el presupuesto: una partida de 10,000 con 12,000 gastados pierde 2,000.
+const dif = avancePorPartida({
+  categorias,
+  ventas: [],
+  compras: [
+    factura({ isSell: 0 }, [
+      { comment: "P18 · Excavación", quantity: 1, price: 12000 },
+      { comment: "P01", quantity: 1, price: 3000 },
+      { comment: "nada que ver", quantity: 2, price: 500 },
+    ]),
+  ],
+});
+igual("sin partida: gastado", dif.sinPartida.gastado, 1000);
+igual("totales.gastado solo cuenta lo ligado", dif.totales.gastado, 15000);
+const base = {
+  presupuesto: { moneda: "DOP" as const },
+  total: 14000,
+  importes: { "pres-d": 10000, "pres-a": 4000 },
+  avance: dif,
+};
+const res = resumenEjecucion(base);
+igual("resumen: presupuestado", res.presupuestado, 14000);
+igual("resumen: ejecutado incluye sin partida", res.ejecutado, 16000);
+igual("resumen: diferencia negativa es pérdida", res.diferencia, -2000);
+igual("resumen: una sola excedida", res.excedidas, 1);
+igual("resumen: sin partida", res.sinPartida, 1000);
+const enUsd = resumenEjecucion({
+  ...base,
+  presupuesto: { moneda: "USD" },
+  total: 1000,
+  importes: { "pres-d": 1000 },
+});
+igual("resumen USD: presupuesto en pesos", enUsd.presupuestado, 62800);
+igual("resumen USD: diferencia en pesos", enUsd.diferencia, 62800 - 16000);
+igual(
+  "importesPorCategoria: ids con prefijo",
+  Object.keys(
+    importesPorCategoria(
+      {
+        version: 1,
+        moneda: "DOP",
+        zonas: [
+          {
+            id: "z",
+            nombre: "Z",
+            partidas: [
+              {
+                id: "p1",
+                codigo: "P01",
+                descripcion: "x",
+                cantidad: 1,
+                unidad: "u",
+                precioUnitario: 5,
+              },
+            ],
+          },
+        ],
+        indirectos: [
+          { id: "i1", nombre: "I", porcentaje: 10, base: "directos" },
+        ],
+      },
+      {
+        partidas: { p1: 5 },
+        zonas: { z: 5 },
+        indirectos: { i1: 0.5 },
+        directos: 5,
+        totalIndirectos: 0.5,
+        total: 5.5,
+      },
+    ),
+  ).join(),
+  "pres-p1,pres-ind-i1",
+);
 
 console.log(fallos ? `\n${fallos} fallos` : "\nTodo en orden");
 process.exit(fallos ? 1 : 0);

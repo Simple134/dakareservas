@@ -220,6 +220,7 @@ export function LocalQuotationDialog({
           description: inst.description,
         })),
       },
+      notes: watch("notes"),
       quotationDate: watchQuotationDate,
     });
   };

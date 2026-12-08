@@ -17,6 +17,7 @@ import {
   Beneficiary,
   PendingRecord,
   PendingRecordElement,
+  RecordPayload,
   TaxRate,
 } from "@/src/types/erp";
 import AddBeneficiaryModal from "@/src/components/AddBeneficiaryModal";
@@ -145,6 +146,7 @@ export function CreateInvoiceDialog({
         authorizedBy?: string;
         authorizedDate?: string;
         preparedBy?: string;
+        ncfType?: RecordPayload["ncfType"];
       }
     >
   >({
@@ -161,6 +163,7 @@ export function CreateInvoiceDialog({
       isInstantDelivery: false,
       reference: "",
       notes: "",
+      ncfType: "TAX_CREDIT",
       // Arrays
       elements: [
         {
@@ -274,7 +277,14 @@ export function CreateInvoiceDialog({
     if (!cliente) return;
     setValue("beneficiaryId", cliente.id);
     setSelectedBeneficiary(cliente);
-  }, [isOpen, transactionType, clienteDeObra, erpBeneficiaries, getValues, setValue]);
+  }, [
+    isOpen,
+    transactionType,
+    clienteDeObra,
+    erpBeneficiaries,
+    getValues,
+    setValue,
+  ]);
 
   // Update isSell and type when transactionType or documentType changes
   useEffect(() => {
@@ -451,7 +461,9 @@ export function CreateInvoiceDialog({
    * no se usaba en ningún sitio, y ningún campo llevaba reglas. Se podía
    * guardar un documento sin beneficiario y sin una sola línea — comprobado
    * contra la API: se crea, con importe 0, y nace ya en estado COMPLETED. */
-  const validar = (data: Partial<PendingRecord>): boolean => {
+  const validar = (
+    data: Partial<PendingRecord> & Pick<RecordPayload, "ncfType">,
+  ): boolean => {
     clearErrors();
     let valido = true;
 
@@ -471,6 +483,19 @@ export function CreateInvoiceDialog({
       valido = false;
     }
 
+    if (
+      data.isSell &&
+      data.ncfType === "TAX_CREDIT_ELECTRONIC" &&
+      !data.taxId?.trim() &&
+      !selectedBeneficiary?.taxId?.trim()
+    ) {
+      setError("taxId", {
+        message:
+          "El E31 exige el RNC del cliente. Escríbelo aquí o en su ficha de contacto.",
+      });
+      valido = false;
+    }
+
     const lineas = data.elements ?? [];
     const utiles = lineas.filter(
       (el) => el?.description?.trim() && Number(el.price) > 0,
@@ -486,7 +511,9 @@ export function CreateInvoiceDialog({
     return valido;
   };
 
-  const onSubmit = async (data: Partial<PendingRecord>) => {
+  const onSubmit = async (
+    data: Partial<PendingRecord> & Pick<RecordPayload, "ncfType">,
+  ) => {
     setSubmitError(null);
     if (!validar(data)) return;
     setIsSubmitting(true);
@@ -515,6 +542,13 @@ export function CreateInvoiceDialog({
         dueDate: formatDateToISO(data.dueDate),
         reference: data.reference,
         notes: data.notes,
+        // Venta: RNC del cliente. Compra: NCF del proveedor, que se imprime como número.
+        ...(data.isSell
+          ? {
+              ncfType: data.ncfType,
+              clientTaxId: data.taxId?.trim() || undefined,
+            }
+          : { taxId: data.taxId?.trim() || undefined }),
         description: descripcion.trim() || descripcionSugerida,
         elements: (data.elements || []).map((el) => ({
           description: el.description,
@@ -577,6 +611,9 @@ export function CreateInvoiceDialog({
         }
       }
 
+      // La factura existe aunque un paso posterior fallara: se avisa, no se reintenta.
+      if (result.data?.aviso) window.alert(result.data.aviso);
+
       // Reset form and close immediately
       reset();
       // Inyectar el generalTitle como comment en los elementos antes de pasar al callback
@@ -613,9 +650,7 @@ export function CreateInvoiceDialog({
   const esVenta = transactionType === "sale";
   // El presupuesto solo se factura por partidas en las obras que lo tienen.
   const conPresupuesto =
-    esVenta &&
-    esObra &&
-    Boolean(divisionElegida?.metadata?.presupuesto);
+    esVenta && esObra && Boolean(divisionElegida?.metadata?.presupuesto);
 
   return (
     <Modal
@@ -1094,7 +1129,9 @@ export function CreateInvoiceDialog({
                           <option value="LÁMINA">LÁMINA</option>
                           <option value="VARILLA">VARILLA</option>
                           {unidadFueraDeLista(element?.unit) && (
-                            <option value={element?.unit}>{element?.unit}</option>
+                            <option value={element?.unit}>
+                              {element?.unit}
+                            </option>
                           )}
                         </select>
                       </div>
@@ -1470,15 +1507,36 @@ export function CreateInvoiceDialog({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label className="block text-sm font-medium text-ink-2 mb-1.5">
-                  RNC del Cliente
+                  {watchIsSell ? "RNC del Cliente" : "NCF del proveedor"}
                 </label>
                 <input
                   type="text"
                   {...register("taxId")}
-                  placeholder="RNC o Cédula"
+                  placeholder={
+                    watchIsSell
+                      ? "RNC o Cédula"
+                      : "NCF de la factura del proveedor"
+                  }
                   className="h-10 w-full rounded-[8px] border border-rule-strong bg-paper px-3 text-[0.8125rem] text-ink placeholder:text-ink-3 transition-colors duration-[120ms] hover:border-ink-3 focus:border-gold focus:outline-2 focus:outline-offset-[-1px] focus:outline-gold disabled:cursor-not-allowed disabled:bg-paper-3 disabled:text-ink-3"
                 />
+                <FieldError>{errors.taxId?.message as string}</FieldError>
               </div>
+              {watchIsSell && (
+                <div>
+                  <label className="block text-sm font-medium text-ink-2 mb-1.5">
+                    Comprobante
+                  </label>
+                  <NativeSelect {...register("ncfType")}>
+                    <option value="TAX_CREDIT">Normal (B01)</option>
+                    <option value="TAX_CREDIT_ELECTRONIC">
+                      E31 · Crédito fiscal electrónico
+                    </option>
+                    <option value="CONSUMER_ELECTRONIC">
+                      E32 · Consumo electrónico
+                    </option>
+                  </NativeSelect>
+                </div>
+              )}
               <div>
                 <label className="block text-sm font-medium text-ink-2 mb-1.5">
                   Realizado por

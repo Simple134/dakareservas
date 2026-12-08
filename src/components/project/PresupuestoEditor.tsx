@@ -1,6 +1,6 @@
 "use client";
 
-import { Plus, X } from "lucide-react";
+import { Plus, Upload, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Button } from "@/src/components/ui/button";
 import { Input } from "@/src/components/ui/input";
@@ -13,13 +13,17 @@ import {
   TableHeader,
   TableRow,
 } from "@/src/components/ui/table";
+import { Diferencia } from "@/src/components/project/EjecucionPresupuesto";
+import { aPesos } from "@/src/lib/locales/moneda";
 import type { Avance } from "@/src/lib/presupuesto/avance";
 import {
   calcularPresupuesto,
   nuevoId,
+  PREFIJO_CATEGORIA,
   siguienteCodigo,
 } from "@/src/lib/presupuesto/calculo";
 import type {
+  CategoriaPresupuesto,
   CostoIndirecto,
   Partida,
   Presupuesto,
@@ -114,7 +118,7 @@ function BotonQuitar({
 
 const CabecerasAvance = () => (
   <>
-    {["Facturado", "Cobrado", "Gastado"].map((titulo) => (
+    {["Facturado", "Cobrado", "Ejecutado", "Diferencia"].map((titulo) => (
       <TableHead key={titulo} numeric className="w-36">
         {titulo}
       </TableHead>
@@ -122,14 +126,17 @@ const CabecerasAvance = () => (
   </>
 );
 
+/** Facturado, cobrado y ejecutado (gastado) en pesos; la diferencia es presupuesto − ejecutado. */
 const CeldasAvance = ({
   facturado,
   cobrado,
   gastado,
+  presupuestado,
 }: {
   facturado: number;
   cobrado: number;
   gastado: number;
+  presupuestado: number;
 }) => (
   <>
     {[facturado, cobrado, gastado].map((monto, i) => (
@@ -137,6 +144,9 @@ const CeldasAvance = ({
         {dinero(monto)}
       </TableCell>
     ))}
+    <TableCell numeric>
+      <Diferencia presupuestado={presupuestado} ejecutado={gastado} />
+    </TableCell>
   </>
 );
 
@@ -146,6 +156,10 @@ interface Props {
   readOnly?: boolean;
   /** Facturado, cobrado y gastado por partida; sin él no se muestran esas columnas. */
   avance?: Avance;
+  /** Abre el selector de archivo para anexar sus partidas a esta zona. */
+  onImportarAZona?: (zonaId: string) => void;
+  /** Categorías guardadas fuera del presupuesto por partidas; entran en el total del proyecto. */
+  extras?: CategoriaPresupuesto[];
 }
 
 export function PresupuestoEditor({
@@ -153,26 +167,53 @@ export function PresupuestoEditor({
   onChange,
   readOnly = false,
   avance,
+  onImportarAZona,
+  extras = [],
 }: Props) {
   const calc = useMemo(() => calcularPresupuesto(value), [value]);
   const conAvance = !!avance;
+  const aDop = (n: number) => aPesos(n, value.moneda);
+  const [zonaElegida, setZonaElegida] = useState("");
   const avanceDe = (id: string) => ({
     facturado: avance?.porCategoria[id]?.facturado ?? 0,
     cobrado: avance?.porCategoria[id]?.cobrado ?? 0,
     gastado: avance?.porCategoria[id]?.gastado ?? 0,
   });
-  const sumaAvance = (ids: string[]) =>
+  const sumaAvance = (ids: string[], presupuestado: number) =>
     ids.reduce(
       (s, id) => {
         const a = avanceDe(id);
         return {
+          ...s,
           facturado: s.facturado + a.facturado,
           cobrado: s.cobrado + a.cobrado,
           gastado: s.gastado + a.gastado,
         };
       },
-      { facturado: 0, cobrado: 0, gastado: 0 },
+      {
+        facturado: 0,
+        cobrado: 0,
+        gastado: 0,
+        presupuestado: aDop(presupuestado),
+      },
     );
+  const presupuestoExtras = extras.reduce(
+    (t, c) => t + aDop(Number(c.amount) || 0),
+    0,
+  );
+  const gastadoExtras = sumaAvance(
+    extras.map((c) => c.id),
+    0,
+  ).gastado;
+  const presupuestoTotal = aDop(calc.total) + presupuestoExtras;
+  const ejecutadoTotal = avance
+    ? avance.totales.gastado + avance.sinPartida.gastado
+    : 0;
+  const idsPartidas = (z: ZonaPresupuesto) =>
+    z.partidas.map((p) => `${PREFIJO_CATEGORIA}${p.id}`);
+  const idsIndirectos = value.indirectos.map(
+    (i) => `${PREFIJO_CATEGORIA}ind-${i.id}`,
+  );
 
   const cambiarZona = (
     id: string,
@@ -193,21 +234,33 @@ export function PresupuestoEditor({
       partidas: z.partidas.map((p) => (p.id === id ? { ...p, ...cambio } : p)),
     }));
 
+  const partidaNueva = (): Partida => ({
+    id: nuevoId("p"),
+    codigo: siguienteCodigo(value),
+    descripcion: "",
+    cantidad: 1,
+    unidad: "P.A",
+    precioUnitario: 0,
+  });
+
   const agregarPartida = (zona: ZonaPresupuesto) =>
     cambiarZona(zona.id, (z) => ({
       ...z,
-      partidas: [
-        ...z.partidas,
-        {
-          id: nuevoId("p"),
-          codigo: siguienteCodigo(value),
-          descripcion: "",
-          cantidad: 1,
-          unidad: "P.A",
-          precioUnitario: 0,
-        },
-      ],
+      partidas: [...z.partidas, partidaNueva()],
     }));
+
+  /** Sin zonas crea «General» y deja la partida ahí. */
+  const agregarPartidaEnZona = () => {
+    const destino = value.zonas.find((z) => z.id === zonaElegida);
+    if (destino) return agregarPartida(destino);
+    if (value.zonas.length > 0) return agregarPartida(value.zonas[0]);
+    onChange({
+      ...value,
+      zonas: [
+        { id: nuevoId("z"), nombre: "General", partidas: [partidaNueva()] },
+      ],
+    });
+  };
 
   const cambiarIndirecto = (id: string, cambio: Partial<CostoIndirecto>) =>
     onChange({
@@ -225,17 +278,19 @@ export function PresupuestoEditor({
         .map((i) => (i.base === id ? { ...i, base: "directos" } : i)),
     });
 
-  const columnas = 6 + (conAvance ? 3 : 0) + (readOnly ? 0 : 1);
+  const columnas = 6 + (conAvance ? 4 : 0) + (readOnly ? 0 : 1);
 
   return (
     <div className="space-y-5">
       {/* El total general vive en el KPI de presupuesto del proyecto. */}
-      {avance && avance.sinPartida.facturado > 0 && (
-        <p className="rounded-[8px] bg-warning-soft px-4 py-2.5 text-[0.8125rem] text-ink">
-          {dinero(avance.sinPartida.facturado)} facturados en este proyecto no
-          están ligados a ninguna partida.
-        </p>
-      )}
+      {avance &&
+        (avance.sinPartida.facturado > 0 || avance.sinPartida.gastado > 0) && (
+          <p className="rounded-[8px] bg-warning-soft px-4 py-2.5 text-[0.8125rem] text-ink">
+            {dinero(avance.sinPartida.facturado)} facturados y{" "}
+            {dinero(avance.sinPartida.gastado)} gastados en este proyecto no
+            están ligados a ninguna partida.
+          </p>
+        )}
       <TotalesPresupuesto
         directos={calc.directos}
         indirectos={calc.totalIndirectos}
@@ -275,7 +330,7 @@ export function PresupuestoEditor({
               />
             )}
           </header>
-          <Table className={conAvance ? "min-w-[1200px]" : "min-w-[860px]"}>
+          <Table className={conAvance ? "min-w-[1340px]" : "min-w-[860px]"}>
             <TableHeader>
               <TableRow>
                 <TableHead className="w-24">Código</TableHead>
@@ -382,7 +437,12 @@ export function PresupuestoEditor({
                     )}
                     {dinero(calc.partidas[p.id])}
                   </TableCell>
-                  {conAvance && <CeldasAvance {...avanceDe(`pres-${p.id}`)} />}
+                  {conAvance && (
+                    <CeldasAvance
+                      {...avanceDe(`${PREFIJO_CATEGORIA}${p.id}`)}
+                      presupuestado={aDop(calc.partidas[p.id] ?? 0)}
+                    />
+                  )}
                   {!readOnly && (
                     <TableCell>
                       <BotonQuitar
@@ -413,7 +473,7 @@ export function PresupuestoEditor({
                 <TableCell numeric>{dinero(calc.zonas[zona.id])}</TableCell>
                 {conAvance && (
                   <CeldasAvance
-                    {...sumaAvance(zona.partidas.map((p) => `pres-${p.id}`))}
+                    {...sumaAvance(idsPartidas(zona), calc.zonas[zona.id])}
                   />
                 )}
                 {!readOnly && <TableCell />}
@@ -421,7 +481,7 @@ export function PresupuestoEditor({
             </TableBody>
           </Table>
           {!readOnly && (
-            <div className="px-4 py-3">
+            <div className="flex flex-wrap gap-2 px-4 py-3">
               <Button
                 variant="outline"
                 size="sm"
@@ -430,28 +490,58 @@ export function PresupuestoEditor({
                 <Plus className="h-3.5 w-3.5" strokeWidth={2} />
                 Agregar partida
               </Button>
+              {onImportarAZona && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onImportarAZona(zona.id)}
+                >
+                  <Upload className="h-3.5 w-3.5" strokeWidth={2} />
+                  Importar partidas a esta zona
+                </Button>
+              )}
             </div>
           )}
         </section>
       ))}
 
       {!readOnly && (
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() =>
-            onChange({
-              ...value,
-              zonas: [
-                ...value.zonas,
-                { id: nuevoId("z"), nombre: "Nueva zona", partidas: [] },
-              ],
-            })
-          }
-        >
-          <Plus className="h-3.5 w-3.5" strokeWidth={2} />
-          Agregar zona
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              onChange({
+                ...value,
+                zonas: [
+                  ...value.zonas,
+                  { id: nuevoId("z"), nombre: "Nueva zona", partidas: [] },
+                ],
+              })
+            }
+          >
+            <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+            Agregar zona
+          </Button>
+          {value.zonas.length > 1 && (
+            <NativeSelect
+              value={zonaElegida || value.zonas[0].id}
+              aria-label="Zona de la nueva partida"
+              className="w-56"
+              onChange={(e) => setZonaElegida(e.target.value)}
+            >
+              {value.zonas.map((z) => (
+                <option key={z.id} value={z.id}>
+                  {z.nombre}
+                </option>
+              ))}
+            </NativeSelect>
+          )}
+          <Button variant="outline" size="sm" onClick={agregarPartidaEnZona}>
+            <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+            Agregar partida
+          </Button>
+        </div>
       )}
 
       <section className="overflow-hidden rounded-[12px] border border-rule bg-paper">
@@ -460,7 +550,7 @@ export function PresupuestoEditor({
             Costos indirectos
           </h4>
         </header>
-        <Table className={conAvance ? "min-w-[980px]" : "min-w-[640px]"}>
+        <Table className={conAvance ? "min-w-[1120px]" : "min-w-[640px]"}>
           <TableHeader>
             <TableRow>
               <TableHead>Concepto</TableHead>
@@ -535,7 +625,10 @@ export function PresupuestoEditor({
                     {dinero(calc.indirectos[ind.id])}
                   </TableCell>
                   {conAvance && (
-                    <CeldasAvance {...avanceDe(`pres-ind-${ind.id}`)} />
+                    <CeldasAvance
+                      {...avanceDe(`${PREFIJO_CATEGORIA}ind-${ind.id}`)}
+                      presupuestado={aDop(calc.indirectos[ind.id] ?? 0)}
+                    />
                   )}
                   {!readOnly && (
                     <TableCell>
@@ -548,6 +641,16 @@ export function PresupuestoEditor({
                 </TableRow>
               );
             })}
+            {conAvance && (
+              <TableRow className="bg-paper-2 font-semibold hover:bg-paper-2">
+                <TableCell colSpan={3}>Subtotal costos indirectos</TableCell>
+                <TableCell numeric>{dinero(calc.totalIndirectos)}</TableCell>
+                <CeldasAvance
+                  {...sumaAvance(idsIndirectos, calc.totalIndirectos)}
+                />
+                {!readOnly && <TableCell />}
+              </TableRow>
+            )}
           </TableBody>
         </Table>
         {!readOnly && (
@@ -576,6 +679,91 @@ export function PresupuestoEditor({
           </div>
         )}
       </section>
+
+      {avance && (
+        <section className="overflow-hidden rounded-[12px] border border-rule bg-paper">
+          <header className="border-b border-rule bg-paper-2 px-4 py-2.5">
+            <h4 className="text-[0.8125rem] font-semibold uppercase tracking-[0.04em] text-ink">
+              Total del proyecto
+            </h4>
+          </header>
+          <Table className="min-w-[640px]">
+            <TableHeader>
+              <TableRow>
+                <TableHead>Concepto</TableHead>
+                {["Presupuestado", "Ejecutado", "Diferencia"].map((t) => (
+                  <TableHead key={t} numeric className="w-40">
+                    {t}
+                  </TableHead>
+                ))}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {(
+                [
+                  [
+                    "Gastos directos",
+                    calc.directos,
+                    value.zonas.flatMap(idsPartidas),
+                  ],
+                  ["Costos indirectos", calc.totalIndirectos, idsIndirectos],
+                ] as [string, number, string[]][]
+              ).map(([nombre, monto, ids]) => (
+                <TableRow key={nombre}>
+                  <TableCell>{nombre}</TableCell>
+                  <TableCell numeric>{dinero(aDop(monto))}</TableCell>
+                  <TableCell numeric>
+                    {dinero(sumaAvance(ids, 0).gastado)}
+                  </TableCell>
+                  <TableCell numeric>
+                    <Diferencia
+                      presupuestado={aDop(monto)}
+                      ejecutado={sumaAvance(ids, 0).gastado}
+                    />
+                  </TableCell>
+                </TableRow>
+              ))}
+              {extras.length > 0 && (
+                <TableRow>
+                  <TableCell>Otras partidas fuera del presupuesto</TableCell>
+                  <TableCell numeric>{dinero(presupuestoExtras)}</TableCell>
+                  <TableCell numeric>{dinero(gastadoExtras)}</TableCell>
+                  <TableCell numeric>
+                    <Diferencia
+                      presupuestado={presupuestoExtras}
+                      ejecutado={gastadoExtras}
+                    />
+                  </TableCell>
+                </TableRow>
+              )}
+              <TableRow>
+                <TableCell>Gastos sin partida</TableCell>
+                <TableCell numeric>{dinero(0)}</TableCell>
+                <TableCell numeric>
+                  {dinero(avance.sinPartida.gastado)}
+                </TableCell>
+                <TableCell numeric>
+                  <Diferencia
+                    presupuestado={0}
+                    ejecutado={avance.sinPartida.gastado}
+                  />
+                </TableCell>
+              </TableRow>
+              <TableRow className="bg-paper-2 font-semibold hover:bg-paper-2">
+                <TableCell>Total</TableCell>
+                <TableCell numeric>{dinero(presupuestoTotal)}</TableCell>
+                <TableCell numeric>{dinero(ejecutadoTotal)}</TableCell>
+                <TableCell numeric>
+                  <Diferencia
+                    presupuestado={presupuestoTotal}
+                    ejecutado={ejecutadoTotal}
+                  />
+                </TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+        </section>
+      )}
     </div>
   );
 }

@@ -109,11 +109,41 @@ export async function getPendingRecordById(
   return record ?? null;
 }
 
+type TipoNcf = NonNullable<RecordPayload["ncfType"]>;
+const TIPOS_NCF: readonly TipoNcf[] = [
+  "TAX_CREDIT",
+  "TAX_CREDIT_ELECTRONIC",
+  "CONSUMER_ELECTRONIC",
+];
+
+const rechazarNcf = (statusCode: number, mensaje: string): never => {
+  throw Object.assign(new Error(mensaje), { statusCode });
+};
+
+/** El e-CF E31 exige el RNC del comprador: el de la factura o el del contacto. */
+async function exigirRncParaE31(
+  rnc: string | null | undefined,
+  beneficiaryId: unknown,
+) {
+  if (rnc?.trim()) return;
+  const { data } = await supabaseAdmin
+    .from("beneficiaries")
+    .select("tax_id")
+    .eq("id", beneficiaryId as number)
+    .maybeSingle();
+  if (!data?.tax_id?.trim()) {
+    rechazarNcf(
+      400,
+      "El E31 (crédito fiscal electrónico) exige el RNC del cliente. Escríbelo en la factura o en su ficha de contacto.",
+    );
+  }
+}
+
 /**
  * Alta de documento con sus líneas e impuestos, en una sola transacción.
  *
  * Toda factura de venta sale con un NCF de crédito fiscal (B01), sea al
- * contado o a crédito. El número se reserva después del alta para no quemar
+ * contado o a crédito, salvo que se pida E31 o E32 con `ncfType`. El número se reserva después del alta para no quemar
  * uno si esta falla: un salto en la secuencia hay que reportarlo a la DGII.
  */
 export async function createPendingRecord(
@@ -123,33 +153,66 @@ export async function createPendingRecord(
     payload.type === "INVOICE" &&
     (payload.isSell === true || (payload.isSell as unknown) === 1) &&
     !payload.taxId;
-  if (llevaNcf) await assertFiscalNumeralAvailable("TAX_CREDIT");
+  const ncfType = payload.ncfType ?? "TAX_CREDIT";
+  if (!TIPOS_NCF.includes(ncfType))
+    rechazarNcf(400, "Tipo de comprobante inválido.");
+  const clientTaxId = payload.clientTaxId?.trim() || undefined;
+  if (llevaNcf && ncfType === "TAX_CREDIT_ELECTRONIC") {
+    await exigirRncParaE31(clientTaxId, payload.beneficiaryId);
+  }
+  if (llevaNcf) await assertFiscalNumeralAvailable(ncfType);
 
   const { data, error } = await supabaseAdmin.rpc("create_pending_record", {
     p: payload,
   });
   if (error) fallar("crear documento", error);
 
-  // El RPC no guarda `description`: se persiste aparte.
-  const descripcion =
-    typeof payload.description === "string" ? payload.description.trim() : "";
-  if (descripcion) {
-    const { error: errorDescripcion } = await supabaseAdmin
-      .from("pending_records")
-      .update({ description: descripcion })
-      .eq("id", data.id);
-    if (errorDescripcion)
-      fallar("guardar la descripción de la factura", errorDescripcion);
-  }
-
+  // La factura ya existe: un fallo de aquí en adelante no debe lanzar, o el
+  // usuario reintenta y la duplica. Se avisa y se asigna después a mano.
   let taxId: string | undefined = data.taxId ?? undefined;
-  if (llevaNcf && !taxId) {
-    taxId = await getNextInvoiceNumeral({ type: "TAX_CREDIT" });
-    const { error: errorNcf } = await supabaseAdmin
-      .from("pending_records")
-      .update({ tax_id: taxId })
-      .eq("id", data.id);
-    if (errorNcf) fallar(`guardar el NCF ${taxId} en la factura`, errorNcf);
+  let aviso: string | undefined;
+  try {
+    // El RPC no guarda `description`: se persiste aparte.
+    const descripcion =
+      typeof payload.description === "string" ? payload.description.trim() : "";
+    if (descripcion) {
+      const { error: errorDescripcion } = await supabaseAdmin
+        .from("pending_records")
+        .update({ description: descripcion })
+        .eq("id", data.id);
+      if (errorDescripcion)
+        fallar("guardar la descripción de la factura", errorDescripcion);
+    }
+
+    // El RNC del cliente no comparte columna con el NCF (tax_id).
+    if (clientTaxId) {
+      const { data: fila } = await supabaseAdmin
+        .from("pending_records")
+        .select("metadata")
+        .eq("id", data.id)
+        .maybeSingle();
+      const { error: errorRnc } = await supabaseAdmin
+        .from("pending_records")
+        .update({ metadata: { ...(fila?.metadata ?? {}), clientTaxId } })
+        .eq("id", data.id);
+      if (errorRnc) fallar("guardar el RNC del cliente", errorRnc);
+    }
+
+    if (llevaNcf && !taxId) {
+      const ncf = await getNextInvoiceNumeral({ type: ncfType });
+      const { error: errorNcf } = await supabaseAdmin
+        .from("pending_records")
+        .update({ tax_id: ncf })
+        .eq("id", data.id);
+      if (errorNcf) fallar(`guardar el NCF ${ncf} en la factura`, errorNcf);
+      taxId = ncf;
+    }
+  } catch (e) {
+    console.error(`Factura ${data.id} creada con pasos pendientes:`, e);
+    aviso =
+      llevaNcf && !taxId
+        ? "La factura se creó sin comprobante; asígnalo desde la factura."
+        : "La factura se creó, pero no se pudieron guardar algunos datos (RNC o descripción); revísala.";
   }
   await syncJournalBestEffort();
 
@@ -158,34 +221,44 @@ export async function createPendingRecord(
     status: data.state,
     number: taxId,
     createdAt: data.createdAt,
+    ...(aviso && { aviso }),
   } as InvoiceResponse;
 }
 
 /**
- * Da un NCF B01 a una factura de venta emitida sin comprobante. Devuelve el
- * número asignado.
+ * Da un NCF (B01 por defecto, o E31/E32) a una factura de venta emitida sin
+ * comprobante. Devuelve el número asignado.
  */
-export async function assignFiscalNumeral(id: number): Promise<string> {
-  const rechazar = (statusCode: number, mensaje: string): never => {
-    throw Object.assign(new Error(mensaje), { statusCode });
-  };
+export async function assignFiscalNumeral(
+  id: number,
+  ncfType: TipoNcf = "TAX_CREDIT",
+): Promise<string> {
+  const rechazar = rechazarNcf;
+  if (!TIPOS_NCF.includes(ncfType))
+    rechazar(400, "Tipo de comprobante inválido.");
 
   const { data: factura, error } = await supabaseAdmin
     .from("pending_records")
-    .select("id, type, is_sell, tax_id, archived_at")
+    .select("id, type, is_sell, tax_id, archived_at, beneficiary_id, metadata")
     .eq("id", id)
     .maybeSingle();
   if (error) fallar("leer la factura", error);
   if (!factura) rechazar(404, "La factura no existe.");
   if (factura!.type !== "INVOICE" || !factura!.is_sell) {
-    rechazar(400, "Solo las facturas de venta llevan NCF de crédito fiscal.");
+    rechazar(400, "Solo las facturas de venta llevan comprobante fiscal.");
   }
   if (factura!.archived_at) rechazar(400, "La factura está anulada.");
   if (factura!.tax_id) {
     rechazar(409, `La factura ya tiene el NCF ${factura!.tax_id}.`);
   }
 
-  const ncf = await getNextInvoiceNumeral({ type: "TAX_CREDIT" });
+  if (ncfType === "TAX_CREDIT_ELECTRONIC") {
+    await exigirRncParaE31(
+      factura!.metadata?.clientTaxId,
+      factura!.beneficiary_id,
+    );
+  }
+  const ncf = await getNextInvoiceNumeral({ type: ncfType });
   // `tax_id is null` evita pisar un NCF asignado por otra petición simultánea.
   const { data: filas, error: errorNcf } = await supabaseAdmin
     .from("pending_records")
@@ -228,6 +301,18 @@ export async function updatePendingRecord(
   data: Partial<PendingRecord> & { id: number },
 ): Promise<V2GetPendingRecordsResponse> {
   const { id, ...resto } = data as Record<string, unknown> & { id: number };
+  // La metadata se mezcla con la existente: un PATCH no borra clientTaxId ni archivos.
+  if (resto.metadata && typeof resto.metadata === "object") {
+    const { data: actual } = await supabaseAdmin
+      .from("pending_records")
+      .select("metadata")
+      .eq("id", id)
+      .maybeSingle();
+    resto.metadata = {
+      ...(actual?.metadata ?? {}),
+      ...(resto.metadata as Record<string, unknown>),
+    };
+  }
   const patch: Record<string, unknown> = {
     updated_at: new Date().toISOString(),
   };

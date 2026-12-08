@@ -42,6 +42,8 @@ export interface Atraso {
   /** Fecha de la cuota más antigua que el acumulado pagado no cubre. */
   cuotaMasAntiguaPendiente: string | null;
   proximaCuota: string | null;
+  /** Cuota de este mes que aún no vence (fecha >= hoy) y el pagado no cubre; no afecta a `enAtraso`. */
+  cuotaDelMes: { fecha: string; monto: number } | null;
 }
 
 const EPS = 0.005;
@@ -73,6 +75,20 @@ export const hoyRD = (): string =>
   new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/Santo_Domingo",
   }).format(new Date());
+
+/**
+ * Día en República Dominicana de un instante ISO (`created_at` viene en UTC:
+ * un pago de las 10 pm de allá caería un día adelantado). Un valor que no es
+ * un instante completo se toma como ya fechado.
+ */
+export const fechaRD = (iso: string): string => {
+  const d = new Date(iso);
+  return iso.length > 10 && !Number.isNaN(d.getTime())
+    ? new Intl.DateTimeFormat("en-CA", {
+        timeZone: "America/Santo_Domingo",
+      }).format(d)
+    : iso.slice(0, 10);
+};
 
 /** Fechas de las cuotas: la primera es `start_date` y `end_date` es inclusivo. */
 export function fechasDeCuotas(plan: PlanDePago): string[] {
@@ -124,6 +140,17 @@ export function calcularAtraso(params: {
     }
   }
 
+  // Lo pagado por encima de lo esperado adelanta cuotas: no hay pendiente si cubre la de este mes.
+  const fechaDelMes = cuotas.find(
+    (f) => f >= hoy && f.slice(0, 7) === hoy.slice(0, 7),
+  );
+  const sobrante = Math.max(0, pagadoDesdeInicio - esperado);
+  const montoDelMes = Math.min(plan.amount - sobrante, pendiente);
+  const cuotaDelMes =
+    fechaDelMes && montoDelMes > EPS
+      ? { fecha: fechaDelMes, monto: Math.round(montoDelMes * 100) / 100 }
+      : null;
+
   return {
     enAtraso,
     montoAtrasado,
@@ -139,5 +166,29 @@ export function calcularAtraso(params: {
     pagadoDesdeInicio,
     cuotaMasAntiguaPendiente,
     proximaCuota: cuotas.find((f) => f >= hoy) ?? null,
+    cuotaDelMes,
+  };
+}
+
+/**
+ * Pagos anteriores a `start_date` cuyo monto es múltiplo de la cuota (±0,5 %: con 1 % un abono de 200 000 pasaba por dos cuotas de 99 330).
+ * No cuentan para el atraso: si hay varios, lo más probable es que el plan se
+ * cargó tarde. Solo avisa; no cambia `calcularAtraso`.
+ */
+export function pagosPreviosAlPlan(
+  plan: Pick<PlanDePago, "amount" | "start_date">,
+  pagos: PagoFechado[],
+): { cantidad: number; desde: string | null } {
+  if (!(plan.amount > 0)) return { cantidad: 0, desde: null };
+  const previos = pagos.filter((p) => {
+    if (p.fecha >= plan.start_date) return false;
+    const k = Math.round(p.monto / plan.amount);
+    return (
+      k >= 1 && Math.abs(p.monto - k * plan.amount) <= k * plan.amount * 0.005
+    );
+  });
+  return {
+    cantidad: previos.length,
+    desde: previos.map((p) => p.fecha).sort()[0] ?? null,
   };
 }
