@@ -5,6 +5,7 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/src/lib/supabase/client";
+import type { RespuestaFactibilidad } from "@/src/lib/factibilidad/calculo";
 import type { FiscalNumeral } from "@/src/types/erp";
 import type {
   Account,
@@ -143,6 +144,8 @@ export const fetchCuentasCriticas = (limit?: number) =>
   pedir<CuentaCritica[]>(`/reports/critical${query({ limit })}`);
 export const fetchTaxSummary = (year?: number) =>
   pedir<TaxSummary>(`/taxes/summary${query({ year })}`);
+export const fetchFactibilidad = (divisionId?: number) =>
+  pedir<RespuestaFactibilidad>(`/feasibility${query({ divisionId })}`);
 export const fetchTasaDelDia = () => pedir<TasaDelDia>("/exchangeRate");
 
 /** Secuencias NCF (ruta del ERP, fuera de /accounting). */

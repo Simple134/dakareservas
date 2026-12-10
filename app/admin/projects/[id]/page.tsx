@@ -21,15 +21,24 @@ async function getDivisionData(projectId: string) {
 
 export default async function ProjectOverview({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ section?: string }>;
 }) {
   const { id: projectId } = await params;
+  const { section } = await searchParams;
 
   const division = await getDivisionData(projectId);
   if (!division) {
     notFound();
   }
 
-  return <ProjectContent initialDivision={division} projectId={projectId} />;
+  return (
+    <ProjectContent
+      initialDivision={division}
+      projectId={projectId}
+      seccionInicial={section}
+    />
+  );
 }

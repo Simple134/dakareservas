@@ -7,6 +7,7 @@ import { BancosTab } from "@/src/components/contabilidad/BancosTab";
 import { ConciliacionTab } from "@/src/components/contabilidad/ConciliacionTab";
 import { CuentasTab } from "@/src/components/contabilidad/CuentasTab";
 import { DiarioTab } from "@/src/components/contabilidad/DiarioTab";
+import { FactibilidadTab } from "@/src/components/contabilidad/FactibilidadTab";
 import { EstadosTab } from "@/src/components/contabilidad/EstadosTab";
 import { ImpuestosTab } from "@/src/components/contabilidad/ImpuestosTab";
 import { PanelTab } from "@/src/components/contabilidad/PanelTab";
@@ -19,6 +20,7 @@ import { cn } from "@/src/lib/utils";
 // El layout de /admin ya exige rol admin y espera `roleLoaded` antes de renderizar.
 const TABS = [
   { id: "panel", label: "Panel" },
+  { id: "factibilidad", label: "Factibilidad" },
   { id: "cuentas", label: "Plan de cuentas" },
   { id: "bancos", label: "Bancos" },
   { id: "diario", label: "Libro diario" },
@@ -86,6 +88,7 @@ function ContabilidadContenido() {
         {tab === "conciliacion" && <ConciliacionTab />}
         {tab === "impuestos" && <ImpuestosTab />}
         {tab === "estados" && <EstadosTab />}
+        {tab === "factibilidad" && <FactibilidadTab />}
       </PageBody>
     </>
   );

@@ -655,6 +655,17 @@ const mapAppData = (r: Row): AppData => ({
 const idSinteticoDePago = (uuid: string): number =>
   -(parseInt(uuid.replace(/-/g, "").slice(0, 12), 16) || 1);
 
+/** Fila de `payments` del embudo con la forma de un pago de app_data. */
+export const pagoDelEmbudoComoAppData = (p: Row, appId: string): AppData => ({
+  id: idSinteticoDePago(String(p.id)),
+  appId: Number(appId),
+  type: "payments",
+  organizationId: 0,
+  createdAt: p.created_at,
+  updatedAt: p.created_at,
+  data: { ...p, origen: "embudo" },
+});
+
 /**
  * El embudo público inserta los pagos en la tabla `payments`, no en app_data.
  * Devuelve los que aún no tienen copia en app_data y cuya reserva es de esta
@@ -685,15 +696,7 @@ async function pagosDelEmbudo(
     const copiados = new Set(enAppData.map((p) => p.data?.id));
     return (pagos ?? [])
       .filter((p: Row) => !copiados.has(p.id))
-      .map((p: Row) => ({
-        id: idSinteticoDePago(String(p.id)),
-        appId: Number(appId),
-        type: "payments",
-        organizationId: 0,
-        createdAt: p.created_at,
-        updatedAt: p.created_at,
-        data: { ...p, origen: "embudo" },
-      }));
+      .map((p: Row) => pagoDelEmbudoComoAppData(p, appId));
   } catch (error) {
     console.error("No se pudieron leer los pagos del embudo:", error);
     return [];

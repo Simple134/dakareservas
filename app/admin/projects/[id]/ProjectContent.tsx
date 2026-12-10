@@ -13,6 +13,7 @@ import {
   Pencil,
   HardHat,
   Receipt,
+  Scale,
 } from "lucide-react";
 import { BudgetModule } from "@/src/components/project/BudgetModule";
 import { FinancesModule } from "@/src/components/project/FinancesModule";
@@ -48,6 +49,7 @@ import { useAppDataRealtime } from "@/src/hooks/useAppDataRealtime";
 import { useCuentasLocales } from "@/src/hooks/useCuentasLocales";
 import { CuentasPorCobrarModule } from "@/src/components/project/CuentasPorCobrarModule";
 import { ETIQUETA_TIPO, tipoProyecto } from "@/src/lib/proyectos/tipo";
+import { FactibilidadSeccion } from "@/src/components/project/FactibilidadSeccion";
 import { CuentasPorPagarModule } from "@/src/components/project/CuentasPorPagarModule";
 
 /* Las secciones eran un desplegable dentro de una tarjeta titulada «Secciones
@@ -69,6 +71,7 @@ const SECTIONS = [
   { id: "mano-obra", label: "Mano de obra", icon: HardHat },
   { id: "clientes", label: "Clientes", icon: Users },
   { id: "locales", label: "Locales", icon: Briefcase },
+  { id: "factibilidad", label: "Factibilidad", icon: Scale },
 ] as const;
 
 type SectionId = (typeof SECTIONS)[number]["id"];
@@ -79,20 +82,28 @@ const SECCIONES_LOCALES: SectionId[] = ["clientes", "locales"];
 interface ProjectContentProps {
   initialDivision: DivisionWithBalance;
   projectId: string;
+  /** Sección pedida con `?section=`; si no existe, se abre Presupuesto. */
+  seccionInicial?: string;
 }
 
 export function ProjectContent({
   initialDivision,
   projectId,
+  seccionInicial,
 }: ProjectContentProps) {
   const router = useRouter();
   const { refreshDivisions } = useErp();
   const [division, setDivision] = useState<DivisionWithBalance | null>(
     initialDivision,
   );
-  const [selectedSection, setSelectedSection] = useState<SectionId>(
-    "presupuesto-general",
-  );
+  const [selectedSection, setSelectedSection] = useState<SectionId>(() => {
+    const pedida = SECTIONS.find((s) => s.id === seccionInicial)?.id;
+    const visible =
+      pedida &&
+      (!SECCIONES_LOCALES.includes(pedida) ||
+        tipoProyecto(initialDivision.metadata) === "locales");
+    return visible ? pedida : "presupuesto-general";
+  });
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [financeRefreshKey, setFinanceRefreshKey] = useState(0);
   const [localBuscado, setLocalBuscado] = useState("");
@@ -661,6 +672,10 @@ export function ProjectContent({
 
           {selectedSection === "clientes" && (
             <ClientesSection uniqueId={project.uniqueId} />
+          )}
+
+          {selectedSection === "factibilidad" && (
+            <FactibilidadSeccion divisionId={project.id} />
           )}
           {/* Diálogo unificado para crear documentos */}
           <CreateInvoiceDialog
