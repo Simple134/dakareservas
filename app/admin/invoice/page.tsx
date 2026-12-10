@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   Filter,
   Eye,
@@ -28,6 +29,13 @@ import { KPICard } from "@/src/components/dashboard/KPICard";
 import { MenuButton } from "@/src/components/ui/menu-button";
 import { DocumentDetailModal } from "@/src/components/dashboard/DocumentDetailModal";
 import { FilePreviewModal } from "@/src/components/dashboard/FilePreviewModal";
+import { PagosRecurrentes } from "@/src/components/dashboard/PagosRecurrentes";
+import { AccionesAdjuntos } from "@/src/components/dashboard/AdjuntosFactura";
+import {
+  adjuntarAFactura,
+  adjuntosDeMetadata,
+  type Adjunto,
+} from "@/src/lib/erp/adjuntos";
 import {
   Table,
   TableBody,
@@ -106,8 +114,7 @@ interface InvoiceDisplay {
   documentType: string;
   /** Venta con comprobante fiscal ya asignado. */
   hasNcf: boolean;
-  attachedFileUrl?: string;
-  attachedFileName?: string;
+  attachedFiles: Adjunto[];
   reference?: string;
   payments?: PaymentRecord[];
 }
@@ -191,6 +198,7 @@ function AccionesDocumento({
   onEditar,
   onEliminar,
   onComprobante,
+  onAdjuntar,
   onAsignarNcf,
 }: {
   invoice: InvoiceDisplay;
@@ -200,6 +208,7 @@ function AccionesDocumento({
   onEditar: (i: InvoiceDisplay) => void;
   onEliminar: (id: string, numero: string, tipoDoc: string) => void;
   onComprobante: (url: string, nombre?: string) => void;
+  onAdjuntar: (i: InvoiceDisplay, archivos: File[]) => Promise<void>;
   onAsignarNcf: (i: InvoiceDisplay, type: TipoNcf) => void;
 }) {
   const faltaNcf =
@@ -246,16 +255,13 @@ function AccionesDocumento({
           </AccionDoc>
         </>
       )}
-      {invoice.attachedFileUrl && (
-        <AccionDoc
-          label="Ver comprobante"
-          onClick={() =>
-            onComprobante(invoice.attachedFileUrl!, invoice.attachedFileName)
-          }
-        >
-          <ImageIcon className="h-4 w-4" strokeWidth={1.75} />
-        </AccionDoc>
-      )}
+      <AccionesAdjuntos
+        archivos={invoice.attachedFiles}
+        onVer={onComprobante}
+        onAdjuntar={
+          enHistorial ? undefined : (archivos) => onAdjuntar(invoice, archivos)
+        }
+      />
     </>
   );
 }
@@ -287,17 +293,7 @@ function mapErpToInvoice(
     status = "draft";
   }
 
-  let attachedFileUrl: string | undefined;
-  let attachedFileName: string | undefined;
-  if (erpInvoice.metadata && typeof erpInvoice.metadata === "object") {
-    const meta = erpInvoice.metadata;
-    if (meta.files && Array.isArray(meta.files) && meta.files.length > 0) {
-      attachedFileUrl = meta.files[0].s3Key as string;
-      attachedFileName = meta.files[0].fileName as string | undefined;
-    } else if (meta.attachedfileurl) {
-      attachedFileUrl = meta.attachedfileurl as string;
-    }
-  }
+  const attachedFiles = adjuntosDeMetadata(erpInvoice.metadata);
   let displayAmount = erpInvoice.dueToPay;
   const isPurchase = erpInvoice.isSell === 0;
   const isrRate = beneficiaryIsrMap[erpInvoice.beneficiaryId] || 0;
@@ -355,14 +351,28 @@ function mapErpToInvoice(
         : erpInvoice.type === "ORDER"
           ? "ORDER"
           : "INVOICE",
-    attachedFileUrl,
-    attachedFileName,
+    attachedFiles,
     reference: erpInvoice.reference || undefined,
     payments: erpInvoice.payments || [],
   };
 }
 
 export default function InvoicesPage() {
+  // useSearchParams exige un límite de Suspense para no romper el prerender.
+  return (
+    <Suspense fallback={null}>
+      <InvoicesContent />
+    </Suspense>
+  );
+}
+
+/** `?tipo=compras` abre las facturas de compra con saldo; `?tipo=ventas`, las de venta. */
+const FILTRO_POR_TIPO = { compras: "false", ventas: "true" } as const;
+
+function InvoicesContent() {
+  const tipo = useSearchParams().get("tipo");
+  const filtroTipo =
+    tipo === "compras" || tipo === "ventas" ? FILTRO_POR_TIPO[tipo] : null;
   const { divisions, isLoading: isLoadingContext } = useErp();
   const { user } = useAuth();
   const [invoices, setInvoices] = useState<InvoiceDisplay[]>([]);
@@ -393,7 +403,7 @@ export default function InvoicesPage() {
   const [selectedDocumentType, setSelectedDocumentType] = useState("all");
   const [activeTab, setActiveTab] = useState<
     "QUOTE" | "INVOICE" | "ORDER" | "HISTORY"
-  >("QUOTE");
+  >(filtroTipo ? "INVOICE" : "QUOTE");
 
   // History tab state
   const [historyFromDate, setHistoryFromDate] = useState(() => {
@@ -422,8 +432,17 @@ export default function InvoicesPage() {
   );
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [isSellFilter, setIsSellFilter] = useState<"all" | "true" | "false">(
-    "all",
+    filtroTipo ?? "all",
   );
+  // La página sigue montada al ir de Facturas a Por pagar: se sincroniza con el enlace.
+  const tipoPrevio = useRef(tipo);
+  useEffect(() => {
+    if (tipoPrevio.current === tipo) return;
+    tipoPrevio.current = tipo;
+    setActiveTab(filtroTipo ? "INVOICE" : "QUOTE");
+    setIsSellFilter(filtroTipo ?? "all");
+    setCurrentPage(1);
+  }, [tipo, filtroTipo]);
   const [showWithImages, setShowWithImages] = useState(false);
   const [selectedStatuses, setSelectedStatuses] = useState<string[]>([]);
   const [isFilterOpen, setIsFilterOpen] = useState(false);
@@ -1038,6 +1057,11 @@ export default function InvoicesPage() {
     }
   };
 
+  const handleAdjuntar = async (invoice: InvoiceDisplay, archivos: File[]) => {
+    await adjuntarAFactura(invoice.id, archivos);
+    setRefreshKey((prev) => prev + 1);
+  };
+
   const handleEditClose = () => {
     setEditModalState({
       isOpen: false,
@@ -1308,7 +1332,13 @@ export default function InvoicesPage() {
     },
   };
 
-  const encabezado = TITULO[activeTab] ?? TITULO.INVOICE;
+  const porPagar = tipo === "compras" && activeTab === "INVOICE";
+  const encabezado = porPagar
+    ? {
+        title: "Por pagar",
+        description: "Facturas de compra con saldo pendiente a proveedores.",
+      }
+    : (TITULO[activeTab] ?? TITULO.INVOICE);
 
   return (
     <>
@@ -1409,6 +1439,8 @@ export default function InvoicesPage() {
             </div>
           </div>
         )}
+
+        {porPagar && <PagosRecurrentes />}
 
         {/* Búsqueda y filtros */}
         {activeTab !== "HISTORY" && (
@@ -1638,6 +1670,7 @@ export default function InvoicesPage() {
                         onEditar={handleEditClick}
                         onEliminar={handleDeleteClick}
                         onAsignarNcf={handleAsignarNcf}
+                        onAdjuntar={handleAdjuntar}
                         onComprobante={(url, nombre) =>
                           setImagePreviewState({
                             isOpen: true,
@@ -1787,6 +1820,7 @@ export default function InvoicesPage() {
                               onEditar={handleEditClick}
                               onEliminar={handleDeleteClick}
                               onAsignarNcf={handleAsignarNcf}
+                              onAdjuntar={handleAdjuntar}
                               onComprobante={(url, nombre) =>
                                 setImagePreviewState({
                                   isOpen: true,

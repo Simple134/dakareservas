@@ -47,3 +47,9 @@ Aplicadas fuera de aquí (ya en producción): `pending_records_computed`,
   recurrente por local vendido (monto, frecuencia, inicio y fin, aviso al cliente). Alimenta la detección
   de atraso (`src/lib/locales/atraso.ts`) y el cron `/api/cron/atrasos`. Sin ella, las rutas responden
   "sin plan" y nada se rompe.
+- `20261210_pagos_recurrentes` (aplicada 2026-12-09). Tablas `recurring_payables` y `recurring_payable_runs`:
+  pagos recurrentes a proveedores que generan una factura de compra por vencimiento (cron
+  `/api/cron/pagos-recurrentes`). Sin ellas, `/api/erp/recurringPayables` responde `installed:false`.
+- `20261209_ecf_documents` (aplicada 2026-12-09 desde el SQL Editor). Tabla `ecf_documents`: e-CF (E31/E32)
+  emitidos por Pronesoft, uno vivo por factura y tipo. Solo la escribe el servidor con la service role
+  (RLS sin políticas). La app no la usa mientras `PRONESOFT_EMISION` esté apagada.

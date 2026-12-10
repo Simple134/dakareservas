@@ -6,6 +6,12 @@
       "timezone": "America/Santo_Domingo",
       "path": "/api/cron/atrasos",
       "requestMethod": "GET"
+    },
+    "pagos-recurrentes": {
+      "schedule": "0 10 * * *",
+      "timezone": "America/Santo_Domingo",
+      "path": "/api/cron/pagos-recurrentes",
+      "requestMethod": "GET"
     }
   }
 }

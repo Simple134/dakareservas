@@ -111,6 +111,21 @@ month's unpaid quota and is separate from atraso; the cron only looks at `enAtra
 `/api/erp/appData` requires an admin on every method; client code calls it through
 `fetchAdmin` (`src/lib/locales/fetchAdmin.ts`).
 
+Cuentas por pagar y pagos recurrentes: "Por pagar" in the sidebar and the dashboard KPIs link to
+`/admin/invoice?tipo=compras` (`tipo=ventas` for receivables); the invoices page presets the Facturas tab and
+`isSellFilter` from that param and shows the recurring-payments panel (`PagosRecurrentes`). Attachments: `metadata.files`
+is an array of `{s3Key, fileName}`; `CreateInvoice` uploads before creating (`files` in the payload, persisted by
+`createPendingRecord`), and existing invoices append through `PATCH /api/erp/pendingRecord/update` with `appendFiles`
+(`updatePendingRecord` concatenates, never replaces). Client helpers in `src/lib/erp/adjuntos.ts` (PDF/images only,
+4 MB per file, under Vercel's body limit). Recurring payables (migration `20261210_pagos_recurrentes.sql`, applied
+2026-12-09): `recurring_payables` + `recurring_payable_runs` (unique per due date = idempotency, the claim is inserted before
+the invoice). Pure calendar in `src/lib/pagos/recurrencia.ts` (reuses `fechasDeCuotas`, always from `start_date`; `next_due`
+is the lower bound, max 12 invoices per plan per run; pausing/resuming or editing the schedule resets `next_due` to the
+first date from today). Data in `src/lib/data/recurrentes.ts`, route `/api/erp/recurringPayables` (admin, answers
+`installed:false` without the tables), daily cron `/api/cron/pagos-recurrentes` (Bearer `CRON_SECRET`, `?dryRun=1` writes
+nothing). Each due date creates one purchase invoice via `createPendingRecord`; paying it stays manual. Check:
+`npx tsx scripts/recurrencia-check.ts`.
+
 Group payment (Facturas tab): `payPendingRecordsGroup` (`src/lib/data/records.ts`, route
 `/api/erp/pendingRecord/payGroup`) validates everything first (same beneficiary, isSell and
 currency, balance > 0), splits the amount oldest-first with `src/lib/pagos/repartir.ts`, then calls
@@ -127,6 +142,20 @@ Invoice lines link to a partida through `pending_record_elements.comment`;
 `src/lib/presupuesto/avance.ts` resolves it (`resolverPartida`: exact name, code, description,
 indirect) and computes facturado / cobrado / gastado per partida (`avancePorPartida`, sales and
 purchases, net of tax, DOP). Check: `npx tsx scripts/avance-check.ts`.
+
+Pronesoft e-CF (E31/E32), behind `PRONESOFT_EMISION=true` (default off: nothing changes). The client
+(`src/lib/pronesoft/client.ts`) is fail-closed: it throws without `PRONESOFT_API_URL`,
+`PRONESOFT_ENVIRONMENT`, `PRONESOFT_TENANT_ID`, `PRONESOFT_CLIENT_ID` or `PRONESOFT_CLIENT_SECRET`, and
+always sends `x-tenant-id` (without it the API acts as the parent company). `payload.ts` builds the
+submit body (pure; prices go with ITBIS included, `taxedAmountIndicator: "1"`) and refuses to emit if its
+total differs from `pending_records_computed.amount` by more than 0.01. `src/lib/data/ecf.ts` emits,
+stores the result in `ecf_documents` and sets `pending_records.tax_id = encf`;
+`createPendingRecord` skips the local E31/E32 sequence when the flag is on and returns an `ecf` result
+(the invoice exists even if emission fails; retry at `/api/erp/ecf/emit`, sync at `/api/erp/ecf/status`).
+Webhook: `app/api/webhooks/pronesoft` (HMAC-SHA256, plain or derived secret). First version is DOP and
+ITBIS 18/16/0/exempt only; USD, ISC/CDT, line discounts and mixed taxed/exempt lines are rejected.
+Migration `20261209_ecf_documents.sql` applied 2026-12-09, but the company is not certified with the DGII yet:
+do not enable the flag in production. Check: `npx tsx scripts/ecf-check.ts`.
 
 Verification scripts in `scripts/etl/`: `reconcile.mjs` (totals and states against the
 migrated source), `smoke.mjs` (functional writes, creates and cleans up after itself).
@@ -182,6 +211,13 @@ RESEND_API_KEY                      # for email actions in src/actions/
 NEXT_PUBLIC_SITE_URL
 API_AUTH_REQUIRED                   # optional; "true" makes proxy.ts guard /api/erp/*
 CRON_SECRET                         # required by /api/cron/atrasos (Bearer); without it the route answers 500
+PRONESOFT_EMISION                   # "true" turns on e-CF emission through Pronesoft; default off
+PRONESOFT_API_URL                   # e.g. https://api.ecf.pronesoft.com (no default)
+PRONESOFT_ENVIRONMENT               # TesteCF | CerteCF | eCF (no default)
+PRONESOFT_TENANT_ID                 # Daka's RNC; sent as x-tenant-id, required
+PRONESOFT_CLIENT_ID                 # server-only
+PRONESOFT_CLIENT_SECRET             # server-only
+PRONESOFT_WEBHOOK_SECRET            # verifies /api/webhooks/pronesoft; without it the route answers 503
 ```
 
 The `GESTIONO_*` variables are no longer read by the app. `scripts/etl/` still needs them

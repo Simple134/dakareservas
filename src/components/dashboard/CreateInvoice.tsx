@@ -34,6 +34,8 @@ import {
   unidadFueraDeLista,
   type LineaDePresupuesto,
 } from "@/src/components/dashboard/PartidasFactura";
+import { AdjuntosPicker } from "@/src/components/dashboard/AdjuntosFactura";
+import { subirAdjuntos } from "@/src/lib/erp/adjuntos";
 import { describirFactura } from "@/src/lib/facturas/descripcion";
 import { tipoProyecto } from "@/src/lib/proyectos/tipo";
 import type { Avance } from "@/src/lib/presupuesto/avance";
@@ -82,6 +84,7 @@ export function CreateInvoiceDialog({
   const [taxesList, setTaxesList] = useState<TaxRate[]>([]);
   const [generalTitle, setGeneralTitle] = useState("");
   const [descripcion, setDescripcion] = useState("");
+  const [archivos, setArchivos] = useState<File[]>([]);
   const [beneficiarySearch, setBeneficiarySearch] = useState("");
   const [isBeneficiaryOpen, setIsBeneficiaryOpen] = useState(false);
   const beneficiaryDropdownRef = useRef<HTMLDivElement>(null);
@@ -326,6 +329,7 @@ export function CreateInvoiceDialog({
       setSelectedBeneficiary(null);
       setGeneralTitle("");
       setDescripcion("");
+      setArchivos([]);
       setIsPresupuestoOpen(false);
       setBeneficiarySearch("");
       setIsBeneficiaryOpen(false);
@@ -540,6 +544,9 @@ export function CreateInvoiceDialog({
         }
       };
 
+      // Se suben antes de crear: si un archivo falla, no queda una factura a medias.
+      const adjuntos = await subirAdjuntos(archivos);
+
       // Preparar payload solo con campos necesarios para el API
       const payload = {
         type: getErpType(),
@@ -560,6 +567,7 @@ export function CreateInvoiceDialog({
             }
           : { taxId: data.taxId?.trim() || undefined }),
         description: descripcion.trim() || descripcionSugerida,
+        ...(adjuntos.length > 0 && { files: adjuntos }),
         elements: (data.elements || []).map((el) => ({
           description: el.description,
           comment: el.comment || generalTitle,
@@ -1462,6 +1470,14 @@ export function CreateInvoiceDialog({
             </div>
           </div>
         </div>
+
+        {documentType === "invoice" && (
+          <AdjuntosPicker
+            archivos={archivos}
+            onChange={setArchivos}
+            disabled={isSubmitting}
+          />
+        )}
 
         {/* Campos de autorización para Cotización y Orden de Compra */}
         {/* {(documentType === "quote" || documentType === "order") && (

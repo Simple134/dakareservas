@@ -437,6 +437,8 @@ export interface InvoiceResponse {
   number?: string;
   /** La factura se creó, pero un paso posterior falló; hay que revisarla. */
   aviso?: string;
+  /** Resultado de la emisión e-CF por Pronesoft; solo con la emisión activa. */
+  ecf?: { encf: string } | { error: string };
   status: string;
   createdAt?: string;
   updatedAt?: string;

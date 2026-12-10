@@ -39,6 +39,7 @@ import {
   totalesPorMoneda,
 } from "@/src/lib/locales/receivables";
 import { moneyIn } from "@/src/lib/format";
+import { valorDeInventario } from "@/src/lib/locales/inventario";
 import { leerPlanes } from "@/src/lib/locales/planes";
 
 const normalizar = (t: unknown) =>
@@ -392,8 +393,12 @@ export function LocalesSection({
 
   // Todo el proyecto (locales vendidos), no la lista filtrada.
   const totales = totalesPorMoneda(cuentasAtraso);
+  // Valor de todos los locales; los vendidos conservan la moneda de su cuenta.
+  const inventario = valorDeInventario(
+    localesData,
+    new Map(cuentasAtraso.map((c) => [c.localId, c.moneda])),
+  );
   const montos = [
-    ["Total vendido", "valor"],
     ["Cobrado", "cobrado"],
     ["Pendiente por cobrar", "pendiente"],
   ] as const;
@@ -454,7 +459,76 @@ export function LocalesSection({
           ))}
         </div>
 
+        {/* Valor de todo el proyecto, no de la lista filtrada. */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          {(
+            [
+              ["Valor total", "total"],
+              ["Vendido", "vendido"],
+              ["Por vender", "porVender"],
+            ] as const
+          ).map(([label, campo]) => (
+            <div
+              key={campo}
+              className="rounded-[12px] border border-rule bg-paper p-4"
+            >
+              <p className="eyebrow truncate">{label}</p>
+              {inventario.every((inv) => inv[campo].cantidad === 0) ? (
+                <p className="tabular mt-2 font-display text-[1.75rem] font-semibold leading-none tracking-[-0.02em] text-ink">
+                  {moneyIn(0, "USD")}
+                </p>
+              ) : (
+                inventario
+                  .filter((inv) => inv[campo].cantidad > 0)
+                  .map((inv, i) => (
+                    <div key={inv.moneda} className={i > 0 ? "mt-3" : "mt-2"}>
+                      <p
+                        className={cn(
+                          "tabular font-display font-semibold leading-none tracking-[-0.02em] text-ink",
+                          i === 0 ? "text-[1.75rem]" : "text-[1.125rem]",
+                        )}
+                      >
+                        {moneyIn(inv[campo].monto, inv.moneda)}
+                      </p>
+                      <p className="tabular mt-1 text-[0.75rem] text-ink-3">
+                        {inv[campo].cantidad === 1
+                          ? "1 local"
+                          : `${inv[campo].cantidad} locales`}
+                      </p>
+                      {campo === "porVender" &&
+                        (
+                          [
+                            ["Disponibles", "DISPONIBLE"],
+                            ["Reservados", "RESERVADO"],
+                            ["Bloqueados", "BLOQUEADO"],
+                          ] as const
+                        ).map(
+                          ([nombre, estado]) =>
+                            inv.porEstado[estado].cantidad > 0 && (
+                              <p
+                                key={estado}
+                                className="tabular flex justify-between gap-2 text-[0.75rem] text-ink-3"
+                              >
+                                <span>
+                                  {nombre} ({inv.porEstado[estado].cantidad})
+                                </span>
+                                <span>
+                                  {moneyIn(
+                                    inv.porEstado[estado].monto,
+                                    inv.moneda,
+                                  )}
+                                </span>
+                              </p>
+                            ),
+                        )}
+                    </div>
+                  ))
+              )}
+            </div>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           {montos.map(([label, campo]) => (
             <div
               key={campo}

@@ -74,12 +74,14 @@ export function DashboardView() {
       title: "Por cobrar",
       value: moneyShort(m.toCharge),
       icon: "Receipt",
+      href: "/admin/invoice?tipo=ventas",
       hint: `${count(m.toChargeCount)} documentos pendientes`,
     },
     {
       title: "Por pagar",
       value: moneyShort(m.toPay),
       icon: "Wallet",
+      href: "/admin/invoice?tipo=compras",
       hint: `${count(m.toPayCount)} documentos pendientes`,
     },
     {

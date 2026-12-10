@@ -7,6 +7,7 @@ import {
   Home,
   Package,
   Receipt,
+  Wallet,
   Calculator,
   X,
 } from "lucide-react";
@@ -27,6 +28,12 @@ const mainMenuItems = [
   { title: "Contactos", url: "/admin/contacts", icon: Users, id: "contacts" },
   { title: "Items", url: "/admin/items", icon: Package, id: "items" },
   { title: "Facturas", url: "/admin/invoice", icon: Receipt, id: "invoice" },
+  {
+    title: "Por pagar",
+    url: "/admin/invoice?tipo=compras",
+    icon: Wallet,
+    id: "por-pagar",
+  },
   { title: "Reportes", url: "/admin/reports", icon: BarChart, id: "reports" },
   {
     title: "Contabilidad",

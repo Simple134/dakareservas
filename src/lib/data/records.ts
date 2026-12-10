@@ -23,6 +23,7 @@ import type {
   PayGroupResult,
   PendingRecordElement,
 } from "@/src/types/erp";
+import { emisionPronesoftActiva, emitirEcfDeRegistro } from "./ecf";
 import { ErrorValidacionPago, repartirPago } from "@/src/lib/pagos/repartir";
 
 /**
@@ -160,7 +161,10 @@ export async function createPendingRecord(
   if (llevaNcf && ncfType === "TAX_CREDIT_ELECTRONIC") {
     await exigirRncParaE31(clientTaxId, payload.beneficiaryId);
   }
-  if (llevaNcf) await assertFiscalNumeralAvailable(ncfType);
+  // Con Pronesoft activo, E31/E32 los numera Pronesoft: no se toca la secuencia local.
+  const porPronesoft =
+    llevaNcf && ncfType !== "NORMAL" && emisionPronesoftActiva();
+  if (llevaNcf && !porPronesoft) await assertFiscalNumeralAvailable(ncfType);
 
   const { data, error } = await supabaseAdmin.rpc("create_pending_record", {
     p: payload,
@@ -185,7 +189,14 @@ export async function createPendingRecord(
     }
 
     // El RNC del cliente no comparte columna con el NCF (tax_id).
-    if (clientTaxId) {
+    // Con Pronesoft también se guarda el tipo pedido, para poder reintentar.
+    const ecfTipo = porPronesoft
+      ? ncfType === "TAX_CREDIT_ELECTRONIC"
+        ? "31"
+        : "32"
+      : undefined;
+    const archivos = archivosValidos(payload.files);
+    if (clientTaxId || ecfTipo || archivos.length > 0) {
       const { data: fila } = await supabaseAdmin
         .from("pending_records")
         .select("metadata")
@@ -193,12 +204,18 @@ export async function createPendingRecord(
         .maybeSingle();
       const { error: errorRnc } = await supabaseAdmin
         .from("pending_records")
-        .update({ metadata: { ...(fila?.metadata ?? {}), clientTaxId } })
+        .update({ metadata: {
+            ...(fila?.metadata ?? {}),
+            ...(clientTaxId && { clientTaxId }),
+            ...(ecfTipo && { ecfTipo }),
+            ...(archivos.length > 0 && { files: archivos }),
+          },
+        })
         .eq("id", data.id);
       if (errorRnc) fallar("guardar el RNC del cliente", errorRnc);
     }
 
-    if (llevaNcf && !taxId) {
+    if (llevaNcf && !taxId && !porPronesoft) {
       const ncf = await getNextInvoiceNumeral({ type: ncfType });
       const { error: errorNcf } = await supabaseAdmin
         .from("pending_records")
@@ -212,9 +229,20 @@ export async function createPendingRecord(
     aviso =
       llevaNcf && !taxId
         ? "La factura se creó sin comprobante; asígnalo desde la factura."
-        : "La factura se creó, pero no se pudieron guardar algunos datos (RNC o descripción); revísala.";
+        : "La factura se creó, pero no se pudieron guardar algunos datos (RNC, descripción o adjuntos); revísala.";
   }
   await syncJournalBestEffort();
+
+  // La factura ya existe: si la emisión falla, el administrador reintenta desde ella.
+  let ecf: InvoiceResponse["ecf"];
+  if (porPronesoft && !taxId) {
+    const emision = await emitirEcfDeRegistro(
+      data.id,
+      ncfType === "TAX_CREDIT_ELECTRONIC" ? "31" : "32",
+    );
+    ecf = emision.ok ? { encf: emision.encf } : { error: emision.error };
+    if (emision.ok) taxId = emision.encf;
+  }
 
   return {
     id: data.id,
@@ -222,6 +250,7 @@ export async function createPendingRecord(
     number: taxId,
     createdAt: data.createdAt,
     ...(aviso && { aviso }),
+    ...(ecf && { ecf }),
   } as InvoiceResponse;
 }
 
@@ -236,6 +265,12 @@ export async function assignFiscalNumeral(
   const rechazar = rechazarNcf;
   if (!TIPOS_NCF.includes(ncfType))
     rechazar(400, "Tipo de comprobante inválido.");
+  if (ncfType !== "NORMAL" && emisionPronesoftActiva()) {
+    rechazar(
+      409,
+      "Los E31 y E32 se emiten por Pronesoft: usa la emisión e-CF de la factura.",
+    );
+  }
 
   const { data: factura, error } = await supabaseAdmin
     .from("pending_records")
@@ -297,10 +332,37 @@ const COLUMNAS: Record<string, string> = {
   metadata: "metadata",
 };
 
+/** Archivos de `metadata.files` bien formados; descarta lo que no traiga clave. */
+const archivosValidos = (v: unknown): { s3Key: string; fileName: string }[] =>
+  (Array.isArray(v) ? v : [])
+    .filter((f) => typeof f?.s3Key === "string" && f.s3Key)
+    .map((f) => ({
+      s3Key: f.s3Key,
+      fileName: String(f.fileName ?? "Factura"),
+    }));
+
 export async function updatePendingRecord(
-  data: Partial<PendingRecord> & { id: number },
+  data: Partial<PendingRecord> & { id: number; appendFiles?: unknown },
 ): Promise<V2GetPendingRecordsResponse> {
-  const { id, ...resto } = data as Record<string, unknown> & { id: number };
+  const { id, appendFiles, ...resto } = data as Record<string, unknown> & {
+    id: number;
+  };
+  // `appendFiles` agrega a los adjuntos que ya tiene la factura, nunca los reemplaza.
+  const nuevos = archivosValidos(appendFiles);
+  if (nuevos.length > 0) {
+    const { data: fila } = await supabaseAdmin
+      .from("pending_records")
+      .select("metadata")
+      .eq("id", id)
+      .maybeSingle();
+    const existentes = archivosValidos(
+      (fila?.metadata as { files?: unknown } | null)?.files,
+    );
+    resto.metadata = {
+      ...((resto.metadata as Record<string, unknown> | undefined) ?? {}),
+      files: [...existentes, ...nuevos],
+    };
+  }
   // La metadata se mezcla con la existente: un PATCH no borra clientTaxId ni archivos.
   if (resto.metadata && typeof resto.metadata === "object") {
     const { data: actual } = await supabaseAdmin

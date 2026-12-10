@@ -12,6 +12,7 @@ import {
   List,
   type LucideIcon,
 } from "lucide-react";
+import Link from "next/link";
 import { cn } from "@/src/lib/utils";
 
 /* Hallmark · design-system: design.md
@@ -36,6 +37,8 @@ export type KPI = {
   /** `danger` pinta cifra y contexto en rojo (p. ej. presupuesto excedido). */
   tone?: "danger";
   color?: "primary" | "success" | "warning" | "info";
+  /** Si viene, la tarjeta entera es un enlace a esa ruta. */
+  href?: string;
 };
 
 // Mapa explícito: `import * as LucideIcons` arrastraba la librería completa al
@@ -86,14 +89,13 @@ export function KPICard({ kpi, loading = false }: KPICardProps) {
     );
   }
 
-  return (
-    <div
-      className={cn(
-        "group rounded-[12px] border border-rule bg-paper p-4",
-        "shadow-[0_1px_2px_rgba(7,35,75,0.04)]",
-        "transition-colors duration-[120ms] hover:border-rule-strong",
-      )}
-    >
+  const clase = cn(
+    "group rounded-[12px] border border-rule bg-paper p-4",
+    "shadow-[0_1px_2px_rgba(7,35,75,0.04)]",
+    "transition-colors duration-[120ms] hover:border-rule-strong",
+  );
+  const contenido = (
+    <>
       <div className="flex items-start justify-between gap-3">
         <p className="eyebrow min-w-0 truncate">{kpi.title}</p>
         <Icon
@@ -141,6 +143,20 @@ export function KPICard({ kpi, loading = false }: KPICardProps) {
           {kpi.hint ?? "\u00a0"}
         </p>
       )}
-    </div>
+    </>
+  );
+
+  return kpi.href ? (
+    <Link
+      href={kpi.href}
+      className={cn(
+        clase,
+        "block focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold",
+      )}
+    >
+      {contenido}
+    </Link>
+  ) : (
+    <div className={clase}>{contenido}</div>
   );
 }

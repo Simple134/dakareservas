@@ -1,14 +1,24 @@
 "use client";
 
-import { ReactNode, useState, useEffect } from "react";
+import { ReactNode, Suspense, useState, useEffect } from "react";
 import { AppSidebar, DakaMark } from "@/src/components/AppSidebar";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Menu, Loader2 } from "lucide-react";
 import { useAuth } from "@/src/context/AuthContext";
 import { PAYMENT_GATED } from "@/src/config/paymentGate";
 
 export default function AdminLayout({ children }: { children: ReactNode }) {
+  // useSearchParams (Facturas vs. Por pagar) exige un límite de Suspense.
+  return (
+    <Suspense fallback={null}>
+      <AdminShell>{children}</AdminShell>
+    </Suspense>
+  );
+}
+
+function AdminShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const router = useRouter();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const { user, role, loading, roleLoaded } = useAuth();
@@ -30,7 +40,8 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
     if (pathname === "/admin") return "dashboard";
     if (pathname.includes("/contacts")) return "contacts";
     if (pathname.includes("/items")) return "items";
-    if (pathname.includes("/invoice")) return "invoice";
+    if (pathname.includes("/invoice"))
+      return searchParams.get("tipo") === "compras" ? "por-pagar" : "invoice";
     if (pathname.includes("/reports")) return "reports";
     if (pathname.includes("/contabilidad")) return "contabilidad";
     if (pathname.includes("/settings")) return "settings";

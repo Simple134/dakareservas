@@ -13,7 +13,6 @@ import {
   Clock,
   ArrowRight,
   History,
-  Image as ImageIcon,
   Plus,
 } from "lucide-react";
 import { Button } from "@/src/components/ui/button";
@@ -27,6 +26,12 @@ import { MenuButton } from "@/src/components/ui/menu-button";
 import { KPICard } from "@/src/components/dashboard/KPICard";
 import { DocumentDetailModal } from "@/src/components/dashboard/DocumentDetailModal";
 import { FilePreviewModal } from "@/src/components/dashboard/FilePreviewModal";
+import { AccionesAdjuntos } from "@/src/components/dashboard/AdjuntosFactura";
+import {
+  adjuntarAFactura,
+  adjuntosDeMetadata,
+  type Adjunto,
+} from "@/src/lib/erp/adjuntos";
 import {
   Table,
   TableBody,
@@ -141,8 +146,7 @@ interface InvoiceDisplay {
   status: string;
   type: string;
   documentType: string;
-  attachedFileUrl?: string;
-  attachedFileName?: string;
+  attachedFiles: Adjunto[];
   reference?: string;
   payments?: PaymentRecord[];
 }
@@ -156,6 +160,7 @@ function AccionesDoc({
   onEliminar,
   onConvertir,
   onComprobante,
+  onAdjuntar,
 }: {
   invoice: InvoiceDisplay;
   activeTab: string;
@@ -165,6 +170,7 @@ function AccionesDoc({
   onEliminar: (id: string, numero: string, tipoDoc: string) => void;
   onConvertir: (id: string, numero: string) => void;
   onComprobante: (url: string, nombre?: string) => void;
+  onAdjuntar: (i: InvoiceDisplay, archivos: File[]) => Promise<void>;
 }) {
   const enHistorial = activeTab === "HISTORY";
   const convertible =
@@ -198,16 +204,13 @@ function AccionesDoc({
           </AccionDoc>
         </>
       )}
-      {invoice.attachedFileUrl && (
-        <AccionDoc
-          label="Ver comprobante"
-          onClick={() =>
-            onComprobante(invoice.attachedFileUrl!, invoice.attachedFileName)
-          }
-        >
-          <ImageIcon className="h-4 w-4" strokeWidth={1.75} />
-        </AccionDoc>
-      )}
+      <AccionesAdjuntos
+        archivos={invoice.attachedFiles}
+        onVer={onComprobante}
+        onAdjuntar={
+          enHistorial ? undefined : (archivos) => onAdjuntar(invoice, archivos)
+        }
+      />
       {convertible && (
         <AccionDoc
           label={
@@ -279,17 +282,7 @@ function mapErpToInvoice(
     }
   }
 
-  let attachedFileUrl: string | undefined;
-  let attachedFileName: string | undefined;
-  if (erpInvoice.metadata && typeof erpInvoice.metadata === "object") {
-    const meta = erpInvoice.metadata;
-    if (meta.files && Array.isArray(meta.files) && meta.files.length > 0) {
-      attachedFileUrl = meta.files[0].s3Key as string;
-      attachedFileName = meta.files[0].fileName as string | undefined;
-    } else if (meta.attachedfileurl) {
-      attachedFileUrl = meta.attachedfileurl as string;
-    }
-  }
+  const attachedFiles = adjuntosDeMetadata(erpInvoice.metadata);
 
   // Si los elementos tienen un título (comment), usarlo como descripción
   const elementTitle = erpInvoice.elements?.[0]?.comment;
@@ -322,8 +315,7 @@ function mapErpToInvoice(
         : erpInvoice.type === "ORDER"
           ? "ORDER"
           : "INVOICE",
-    attachedFileUrl,
-    attachedFileName,
+    attachedFiles,
     reference: erpInvoice.reference || undefined,
     payments: erpInvoice.payments || [],
   };
@@ -913,6 +905,11 @@ export function FinancesModule({
     }
   };
 
+  const handleAdjuntar = async (invoice: InvoiceDisplay, archivos: File[]) => {
+    await adjuntarAFactura(invoice.id, archivos);
+    setRefreshKey((prev) => prev + 1);
+  };
+
   const handleEditClose = () => {
     setEditModalState({
       isOpen: false,
@@ -1383,7 +1380,8 @@ export function FinancesModule({
                             invoiceNumber: numero,
                           })
                         }
-                        onComprobante={(url, nombre) =>
+                        onAdjuntar={handleAdjuntar}
+                      onComprobante={(url, nombre) =>
                           setImagePreviewState({
                             isOpen: true,
                             imageUrl: url,
@@ -1492,7 +1490,8 @@ export function FinancesModule({
                                 invoiceNumber: numero,
                               })
                             }
-                            onComprobante={(url, nombre) =>
+                          onAdjuntar={handleAdjuntar}
+                      onComprobante={(url, nombre) =>
                               setImagePreviewState({
                                 isOpen: true,
                                 imageUrl: url,

@@ -10,6 +10,10 @@ import { Button } from "@/src/components/ui/button";
 /** Los adjuntos vienen con la URL del ERP: se reescriben contra el proxy
  *  propio, que es quien aplica la lista blanca de tipos MIME. */
 export function getFileProxyUrl(erpUrl: string): string {
+  // Los adjuntos nuevos se guardan como clave del bucket, no como URL.
+  if (!/^https?:\/\//i.test(erpUrl) && !erpUrl.startsWith("/")) {
+    return `/api/erp/file?key=${encodeURIComponent(erpUrl)}`;
+  }
   try {
     const url = new URL(erpUrl);
     const key = url.searchParams.get("key");
