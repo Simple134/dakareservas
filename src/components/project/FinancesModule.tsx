@@ -82,6 +82,7 @@ import { PayInvoiceModal } from "@/src/components/dashboard/PayInvoiceModal";
 import { generateQuotePDF } from "@/lib/generateQuotePDF";
 import { generateInvoicePDF } from "@/lib/generateInvoicePDF";
 import { useAuth } from "@/src/context/AuthContext";
+import type { Presupuesto } from "@/src/types/presupuesto";
 
 /* La fila de acciones se repetía completa en la tabla y en la tarjeta de
  * móvil: siete botones duplicados. */
@@ -124,6 +125,8 @@ interface FinancesModuleProps {
     amount: number;
     percentage: number;
   }[];
+  /** Presupuesto por partidas: con él las facturas de venta se imprimen por segmentos. */
+  presupuesto?: Presupuesto;
   refreshTrigger?: number;
   onConvertSaleToInvoice?: (title: string, amount: number) => void;
 }
@@ -325,6 +328,7 @@ export function FinancesModule({
   projectId,
   projectName = "",
   budgetCategories = [],
+  presupuesto,
   refreshTrigger = 0,
   onConvertSaleToInvoice,
 }: FinancesModuleProps) {
@@ -1023,6 +1027,7 @@ export function FinancesModule({
             retentionRate: hasRetention ? isrRate : 0,
             projectName,
             category,
+            presupuesto,
           });
         } else {
           await generateQuotePDF({

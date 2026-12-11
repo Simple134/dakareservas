@@ -550,6 +550,11 @@ export function ProjectContent({
             <FinancesModule
               projectId={project?.id ?? 0}
               budgetCategories={project?.budgetCategories}
+              presupuesto={
+                division?.metadata?.presupuesto as unknown as
+                  | Presupuesto
+                  | undefined
+              }
               refreshTrigger={financeRefreshKey}
               onConvertSaleToInvoice={async (title, amount) => {
                 const currentBudget =

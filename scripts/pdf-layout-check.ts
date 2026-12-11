@@ -562,6 +562,91 @@ function variantesDoc(): Variante[] {
       },
     ],
   });
+  // Factura por segmentos: presupuesto con zonas, partidas largas, indirecto y una línea suelta.
+  const partida = (id: string, codigo: string, descripcion: string) => ({
+    id,
+    codigo,
+    descripcion,
+    cantidad: 3,
+    unidad: "M2",
+    precioUnitario: 1500.5,
+  });
+  const presupuesto = {
+    version: 1,
+    moneda: "DOP",
+    zonas: [
+      {
+        id: "z1",
+        nombre: "Movimiento de tierras y preliminares del terreno",
+        partidas: Array.from({ length: 14 }, (_, i) =>
+          partida(
+            `a${i}`,
+            `P${String(i + 1).padStart(2, "0")}`,
+            i === 2 ? DESC_159517 : `Excavación tipo ${i + 1} con equipo`,
+          ),
+        ),
+      },
+      {
+        id: "z2",
+        nombre: "Estructura",
+        partidas: Array.from({ length: 12 }, (_, i) =>
+          partida(`b${i}`, `P${i + 20}`, `Hormigón armado columna ${i + 1}`),
+        ),
+      },
+      {
+        id: "z3",
+        nombre: "Vacía sin líneas",
+        partidas: [partida("c0", "P90", "No facturada")],
+      },
+    ],
+    indirectos: [
+      {
+        id: "i1",
+        nombre: "Dirección técnica",
+        porcentaje: 10,
+        base: "directos",
+      },
+      { id: "i2", nombre: "Imprevistos", porcentaje: 3.5, base: "directos" },
+    ],
+  };
+  const lineaPres = (i: number, comment: string, over = {}) =>
+    el(i, {
+      comment,
+      description: comment.split(" · ")[1] ?? comment,
+      ...over,
+    });
+  const elementosPres = [
+    ...presupuesto.zonas[1].partidas.map((p, i) =>
+      lineaPres(100 + i, `${p.codigo} · ${p.descripcion}`),
+    ),
+    ...presupuesto.zonas[0].partidas.map((p, i) =>
+      lineaPres(i + 1, `${p.codigo} · ${p.descripcion}`),
+    ),
+    lineaPres(200, "Pago a cuenta de obra", { description: T120 }),
+    lineaPres(201, "Dirección técnica"),
+    lineaPres(202, "Imprevistos"),
+  ];
+  v.push({
+    id: "i-presupuesto",
+    casos: [
+      {
+        nombre: "sin-partidas-resueltas",
+        datos: docDatos({
+          elements: [lineaPres(1, "Título genérico")],
+          rec: { type: "INVOICE", isSell: 1 },
+          extra: { isSell: true, presupuesto },
+        }),
+      },
+      {
+        nombre: "por-segmentos",
+        datos: docDatos({
+          elements: elementosPres,
+          rec: { type: "INVOICE", isSell: 1, taxId: "E310000000001" },
+          extra: { isSell: true, presupuesto },
+        }),
+      },
+    ],
+  });
   return v;
 }
 

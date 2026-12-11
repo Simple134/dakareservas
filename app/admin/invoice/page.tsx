@@ -92,6 +92,7 @@ import { ConvertModal } from "@/src/components/dashboard/ConvertModal";
 import { useAuth } from "@/src/context/AuthContext";
 import { NotaIndicador } from "@/src/components/ui/nota-indicador";
 import { supabase } from "@/src/lib/supabase/client";
+import type { Presupuesto } from "@/src/types/presupuesto";
 
 interface InvoiceDisplay {
   id: string;
@@ -1293,6 +1294,9 @@ function InvoicesContent() {
           retentionRate,
           projectName,
           category,
+          presupuesto: division?.metadata?.presupuesto as unknown as
+            | Presupuesto
+            | undefined,
         });
       } else {
         await generateQuotePDF({

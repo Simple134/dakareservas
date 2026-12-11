@@ -7,8 +7,14 @@ import {
   dibujarFila,
   dibujarLineas,
   wrapText,
+  type Celda,
   type Flujo,
 } from "@/lib/pdfText";
+import {
+  agruparFactura,
+  type LineaAgrupada,
+} from "@/src/lib/presupuesto/agruparFactura";
+import type { Presupuesto } from "@/src/types/presupuesto";
 import type {
   InvoiceItem,
   PendingRecordElement,
@@ -28,6 +34,8 @@ interface InvoicePDFData {
   retentionRate?: number;
   projectName?: string;
   category?: string;
+  /** Presupuesto del proyecto: con él la factura se imprime por segmentos. */
+  presupuesto?: Presupuesto;
 }
 
 export async function construirInvoicePDF(data: InvoicePDFData) {
@@ -160,35 +168,51 @@ export async function construirInvoicePDF(data: InvoicePDFData) {
   drawDashedLine(yPosition);
   yPosition -= 15;
 
+  const grupos =
+    data.presupuesto && elements.length > 0
+      ? agruparFactura(elements, data.presupuesto)
+      : null;
+  // Solo se imprime como el presupuesto si alguna línea cae en una partida.
+  const agrupado = grupos !== null && grupos.conPartida > 0;
+
   // Columnas con ancho propio; los importes van a la derecha.
   const colDesc = { x: margin, w: 312 };
   const colItbis = { x: margin + 316, w: 96 };
   const colTotal = { x: margin + 416, w: 96 };
+  // Tabla por segmentos: Código | Partida | Cant. | Und. | P. unitario | Importe.
+  const gCod = { x: margin, w: 38 };
+  const gDesc = { x: margin + 42, w: 200 };
+  const gCant = { x: margin + 246, w: 46 };
+  const gUnd = { x: margin + 296, w: 34 };
+  const gPrecio = { x: margin + 334, w: 72 };
+  const gImporte = { x: margin + 410, w: 102 };
 
   const drawTableHeader = (y: number) => {
-    dibujarAjustado(page, "Descripción", {
-      x: colDesc.x,
-      y,
-      width: colDesc.w,
-      font: fontBold,
-      size: 9,
-    });
-    dibujarAjustado(page, "ITBIS", {
-      x: colItbis.x,
-      y,
-      width: colItbis.w,
-      font: fontBold,
-      size: 9,
-      align: "right",
-    });
-    dibujarAjustado(page, "Impreso", {
-      x: colTotal.x,
-      y,
-      width: colTotal.w,
-      font: fontBold,
-      size: 9,
-      align: "right",
-    });
+    const cab = (
+      text: string,
+      c: { x: number; w: number },
+      align?: "right",
+    ) =>
+      dibujarAjustado(page, text, {
+        x: c.x,
+        y,
+        width: c.w,
+        font: fontBold,
+        size: 9,
+        align,
+      });
+    if (agrupado) {
+      cab("Código", gCod);
+      cab("Partida", gDesc);
+      cab("Cant.", gCant, "right");
+      cab("Und.", gUnd);
+      cab("P. unitario", gPrecio, "right");
+      cab("Importe", gImporte, "right");
+    } else {
+      cab("Descripción", colDesc);
+      cab("ITBIS", colItbis, "right");
+      cab("Importe", colTotal, "right");
+    }
     return y - 15;
   };
   yPosition = drawTableHeader(yPosition);
@@ -207,47 +231,168 @@ export async function construirInvoicePDF(data: InvoicePDFData) {
 
   let subtotal = 0;
   let totalItbis = 0;
-
   elements.forEach((element) => {
     const itemSubtotal = (element.quantity ?? 0) * (element.price ?? 0);
     subtotal += itemSubtotal;
-    const rate = getTaxRateById(element.taxes?.[0]?.taxRateId ?? 0);
-    const itemItbis = itemSubtotal * rate;
-    totalItbis += itemItbis;
-
-    const base = { font, size: 9 };
-    dibujarFila(
-      flujo,
-      [
-        celdaEnvuelta(element.description, {
-          ...base,
-          x: colDesc.x,
-          width: colDesc.w,
-        }),
-        celdaAjustada(`$${money(itemItbis)}`, {
-          ...base,
-          x: colItbis.x,
-          width: colItbis.w,
-          align: "right",
-          minSize: 6,
-        }),
-        celdaAjustada(`$${money(itemSubtotal + itemItbis)}`, {
-          ...base,
-          x: colTotal.x,
-          width: colTotal.w,
-          align: "right",
-          minSize: 6,
-        }),
-      ],
-      {
-        lineHeight: 11,
-        minY,
-        paginaY: height - margin - 15,
-        nuevaPagina: nuevaPaginaTabla,
-      },
-    );
-    flujo.y -= 4;
+    totalItbis +=
+      itemSubtotal * getTaxRateById(element.taxes?.[0]?.taxRateId ?? 0);
   });
+
+  const opcionesFila = {
+    lineHeight: 11,
+    minY,
+    paginaY: height - margin - 15,
+    nuevaPagina: nuevaPaginaTabla,
+  };
+
+  if (grupos && agrupado) {
+    const base = { font, size: 9 };
+    const neg = { font: fontBold, size: 9 };
+    const cantidad = (n: unknown) =>
+      (Number(n) || 0).toLocaleString("en-US", { maximumFractionDigits: 2 });
+    // Ancho desde el código hasta el final de P. unitario.
+    const anchoEtiqueta = gPrecio.x + gPrecio.w - gCod.x;
+
+    const celdasLinea = (l: LineaAgrupada<PendingRecordElement>): Celda[] => {
+      const e = l.elemento;
+      const importe = celdaAjustada(money(l.importe), {
+        ...base,
+        x: gImporte.x,
+        width: gImporte.w,
+        align: "right",
+        minSize: 6,
+      });
+      if (l.indirecto) {
+        const pct = l.indirecto.porcentaje.toLocaleString("en-US", {
+          maximumFractionDigits: 2,
+        });
+        return [
+          celdaEnvuelta(`${l.indirecto.nombre} (${pct} %)`, {
+            ...base,
+            x: gCod.x,
+            width: anchoEtiqueta,
+          }),
+          importe,
+        ];
+      }
+      return [
+        celdaEnvuelta(l.partida?.codigo ?? "", {
+          ...base,
+          x: gCod.x,
+          width: gCod.w,
+        }),
+        celdaEnvuelta(e.description, {
+          ...base,
+          x: gDesc.x,
+          width: gDesc.w,
+        }),
+        celdaAjustada(cantidad(e.quantity), {
+          ...base,
+          x: gCant.x,
+          width: gCant.w,
+          align: "right",
+          minSize: 6,
+        }),
+        celdaAjustada(e.unit ?? "", {
+          ...base,
+          x: gUnd.x,
+          width: gUnd.w,
+          minSize: 6,
+        }),
+        celdaAjustada(money(e.price ?? 0), {
+          ...base,
+          x: gPrecio.x,
+          width: gPrecio.w,
+          align: "right",
+          minSize: 6,
+        }),
+        importe,
+      ];
+    };
+    // Alto de una fila por encima de su primera línea.
+    const alto = (celdas: Celda[]) =>
+      (Math.max(1, ...celdas.map((c) => c.lines.length)) - 1) * 11;
+
+    const fila = (celdas: Celda[]) => {
+      dibujarFila(flujo, celdas, opcionesFila);
+      flujo.y -= 4;
+    };
+    // Subtotal alineado a la derecha, sobre la columna de importes.
+    const filaTotal = (etiqueta: string, monto: number) =>
+      fila([
+        celdaEnvuelta(etiqueta, {
+          ...neg,
+          x: gCod.x,
+          width: anchoEtiqueta,
+          align: "right",
+        }),
+        celdaAjustada(money(monto), {
+          ...neg,
+          x: gImporte.x,
+          width: gImporte.w,
+          align: "right",
+          minSize: 6,
+        }),
+      ]);
+    // El título de un grupo nunca queda solo al pie: viaja con su primera fila.
+    const grupo = (
+      titulo: string,
+      lineas: LineaAgrupada<PendingRecordElement>[],
+    ) => {
+      const primera = celdasLinea(lineas[0]);
+      if (flujo.y - 15 - alto(primera) < minY) nuevaPaginaTabla(flujo);
+      fila([celdaEnvuelta(titulo, { ...neg, x: gCod.x, width: contentW })]);
+      lineas.forEach((l, i) => fila(i === 0 ? primera : celdasLinea(l)));
+    };
+
+    for (const z of grupos.zonas) {
+      grupo(z.nombre, z.lineas);
+      filaTotal(`Subtotal ${z.nombre}`, z.subtotal);
+    }
+    if (grupos.otros.length > 0) {
+      grupo("Otros conceptos", grupos.otros);
+      filaTotal("Subtotal otros conceptos", grupos.subtotalOtros);
+    }
+    filaTotal("SUBTOTAL COSTOS DIRECTOS", grupos.subtotalDirectos);
+    if (grupos.indirectos.length > 0) {
+      grupo("Costos indirectos", grupos.indirectos);
+      filaTotal("Subtotal costos indirectos", grupos.subtotalIndirectos);
+    }
+  } else {
+    elements.forEach((element) => {
+      const itemSubtotal = (element.quantity ?? 0) * (element.price ?? 0);
+      const rate = getTaxRateById(element.taxes?.[0]?.taxRateId ?? 0);
+      const itemItbis = itemSubtotal * rate;
+
+      const base = { font, size: 9 };
+      dibujarFila(
+        flujo,
+        [
+          celdaEnvuelta(element.description, {
+            ...base,
+            x: colDesc.x,
+            width: colDesc.w,
+          }),
+          celdaAjustada(`$${money(itemItbis)}`, {
+            ...base,
+            x: colItbis.x,
+            width: colItbis.w,
+            align: "right",
+            minSize: 6,
+          }),
+          celdaAjustada(`$${money(itemSubtotal + itemItbis)}`, {
+            ...base,
+            x: colTotal.x,
+            width: colTotal.w,
+            align: "right",
+            minSize: 6,
+          }),
+        ],
+        opcionesFila,
+      );
+      flujo.y -= 4;
+    });
+  }
 
   // Totales: se arma la lista de filas para medir el bloque y no partirlo.
   const is2PercentRetention =
