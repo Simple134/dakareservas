@@ -1047,9 +1047,13 @@ function InvoicesContent() {
     });
   };
 
+  // Historial carga sus documentos aparte (historyRawInvoices): se busca en ambas listas.
+  const buscarRegistro = (id: string) =>
+    rawInvoices.find((r) => String(r.id) === id) ??
+    historyRawInvoices.find((r) => String(r.id) === id);
+
   const handleEditClick = (invoice: InvoiceDisplay) => {
-    // Find the full record from rawInvoices
-    const fullRecord = rawInvoices.find((r) => String(r.id) === invoice.id);
+    const fullRecord = buscarRegistro(invoice.id);
     if (fullRecord) {
       setEditModalState({
         isOpen: true,
@@ -1163,8 +1167,7 @@ function InvoicesContent() {
 
   const handleDownloadPDF = async (invoice: InvoiceDisplay) => {
     try {
-      // Find the full record from rawInvoices
-      const fullRecord = rawInvoices.find((r) => String(r.id) === invoice.id);
+      const fullRecord = buscarRegistro(invoice.id);
       if (!fullRecord) {
         throw new Error("No se pudo encontrar el registro completo");
       }
