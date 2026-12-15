@@ -123,7 +123,10 @@ the invoice). Pure calendar in `src/lib/pagos/recurrencia.ts` (reuses `fechasDeC
 is the lower bound, max 12 invoices per plan per run; pausing/resuming or editing the schedule resets `next_due` to the
 first date from today). Data in `src/lib/data/recurrentes.ts`, route `/api/erp/recurringPayables` (admin, answers
 `installed:false` without the tables), daily cron `/api/cron/pagos-recurrentes` (Bearer `CRON_SECRET`, `?dryRun=1` writes
-nothing). Each due date creates one purchase invoice via `createPendingRecord`; paying it stays manual. Check:
+nothing). Each due date creates one purchase invoice via `createPendingRecord`; paying it stays manual. Creating a plan
+also invoices its past due dates right away (`generarDePlan`, same engine as the cron). The panel shows "Pendiente"
+while any generated invoice has a balance (`listarRecurrentes` joins runs → `pending_records_computed`), with
+Pagar/Ver/Editar/PDF per invoice wired to the invoices page handlers. Check:
 `npx tsx scripts/recurrencia-check.ts`.
 
 Group payment (Facturas tab): `payPendingRecordsGroup` (`src/lib/data/records.ts`, route

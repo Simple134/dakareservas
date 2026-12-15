@@ -29,7 +29,10 @@ import { KPICard } from "@/src/components/dashboard/KPICard";
 import { MenuButton } from "@/src/components/ui/menu-button";
 import { DocumentDetailModal } from "@/src/components/dashboard/DocumentDetailModal";
 import { FilePreviewModal } from "@/src/components/dashboard/FilePreviewModal";
-import { PagosRecurrentes } from "@/src/components/dashboard/PagosRecurrentes";
+import {
+  PagosRecurrentes,
+  type AccionFactura,
+} from "@/src/components/dashboard/PagosRecurrentes";
 import { AccionesAdjuntos } from "@/src/components/dashboard/AdjuntosFactura";
 import {
   adjuntarAFactura,
@@ -125,9 +128,7 @@ interface InvoiceDisplay {
  * cada sitio. Al extraerla, añadir o quitar una acción se hace una sola vez.
  */
 type TipoNcf =
-  | "NORMAL"
-  | "TAX_CREDIT"
-  | "TAX_CREDIT_ELECTRONIC" | "CONSUMER_ELECTRONIC";
+  "NORMAL" | "TAX_CREDIT" | "TAX_CREDIT_ELECTRONIC" | "CONSUMER_ELECTRONIC";
 const NOMBRE_NCF: Record<TipoNcf, string> = {
   NORMAL: "Normal (FAC-)",
   TAX_CREDIT: "B01 · Crédito fiscal",
@@ -378,6 +379,7 @@ function InvoicesContent() {
   const { user } = useAuth();
   const [invoices, setInvoices] = useState<InvoiceDisplay[]>([]);
   const [rawInvoices, setRawInvoices] = useState<InvoiceItem[]>([]);
+  const [registrosExtra, setRegistrosExtra] = useState<InvoiceItem[]>([]);
   const [isLoadingInvoices, setIsLoadingInvoices] = useState(true);
   const [isLoadingBeneficiaries, setIsLoadingBeneficiaries] = useState(true);
   const [currentPage, setCurrentPage] = useState(1);
@@ -454,6 +456,8 @@ function InvoicesContent() {
     Record<number, number>
   >({});
   const [refreshKey, setRefreshKey] = useState(0);
+  // Tras pagar o editar, las facturas traídas para el panel recurrente quedan viejas.
+  useEffect(() => setRegistrosExtra([]), [refreshKey]);
   const [createDialogState, setCreateDialogState] = useState<{
     isOpen: boolean;
     documentType: "invoice" | "quote" | "order";
@@ -1050,7 +1054,37 @@ function InvoicesContent() {
   // Historial carga sus documentos aparte (historyRawInvoices): se busca en ambas listas.
   const buscarRegistro = (id: string) =>
     rawInvoices.find((r) => String(r.id) === id) ??
-    historyRawInvoices.find((r) => String(r.id) === id);
+    historyRawInvoices.find((r) => String(r.id) === id) ??
+    registrosExtra.find((r) => String(r.id) === id);
+
+  // Factura de un pago recurrente: puede no estar en la página cargada.
+  const accionFacturaRecurrente = async (id: number, accion: AccionFactura) => {
+    let registro = buscarRegistro(String(id));
+    if (!registro) {
+      const res = await fetch(`/api/erp/pendingRecord/${id}`);
+      if (!res.ok) {
+        alert("No se pudo abrir la factura.");
+        return;
+      }
+      registro = (await res.json()) as InvoiceItem;
+      const nuevo = registro;
+      setRegistrosExtra((prev) => [
+        ...prev.filter((r) => r.id !== nuevo.id),
+        nuevo,
+      ]);
+    }
+    const factura = mapErpToInvoice(
+      registro,
+      beneficiariesMap,
+      divisions,
+      beneficiaryIsrMap,
+    );
+    if (accion === "ver") handleViewClick(factura);
+    else if (accion === "pagar") handlePayInvoice(factura);
+    else if (accion === "editar")
+      setEditModalState({ isOpen: true, record: registro });
+    else handleDownloadPDF(factura, registro);
+  };
 
   const handleEditClick = (invoice: InvoiceDisplay) => {
     const fullRecord = buscarRegistro(invoice.id);
@@ -1165,9 +1199,12 @@ function InvoicesContent() {
     }
   };
 
-  const handleDownloadPDF = async (invoice: InvoiceDisplay) => {
+  const handleDownloadPDF = async (
+    invoice: InvoiceDisplay,
+    registro?: InvoiceItem,
+  ) => {
     try {
-      const fullRecord = buscarRegistro(invoice.id);
+      const fullRecord = registro ?? buscarRegistro(invoice.id);
       if (!fullRecord) {
         throw new Error("No se pudo encontrar el registro completo");
       }
@@ -1298,8 +1335,7 @@ function InvoicesContent() {
           projectName,
           category,
           presupuesto: division?.metadata?.presupuesto as unknown as
-            | Presupuesto
-            | undefined,
+            Presupuesto | undefined,
         });
       } else {
         await generateQuotePDF({
@@ -1447,7 +1483,13 @@ function InvoicesContent() {
           </div>
         )}
 
-        {porPagar && <PagosRecurrentes />}
+        {porPagar && (
+          <PagosRecurrentes
+            onAccionFactura={accionFacturaRecurrente}
+            refreshKey={refreshKey}
+            onCambio={() => setRefreshKey((k) => k + 1)}
+          />
+        )}
 
         {/* Búsqueda y filtros */}
         {activeTab !== "HISTORY" && (

@@ -66,7 +66,8 @@ function validar(input: Partial<PagoRecurrenteInput>): PagoRecurrenteInput {
   if (!entero(input.division_id)) throw err("Elige un proyecto");
   const descripcion = String(input.description ?? "").trim();
   if (!descripcion) throw err("Escribe el concepto del pago");
-  if (!(Number(input.amount) > 0)) throw err("El monto debe ser mayor que cero");
+  if (!(Number(input.amount) > 0))
+    throw err("El monto debe ser mayor que cero");
   if (input.currency !== "USD" && input.currency !== "DOP")
     throw err("La moneda debe ser USD o DOP");
   if (!FRECUENCIAS.includes(input.frequency as Frecuencia))
@@ -94,7 +95,21 @@ function validar(input: Partial<PagoRecurrenteInput>): PagoRecurrenteInput {
   };
 }
 
-export async function listarRecurrentes(): Promise<PagoRecurrente[]> {
+export interface FacturaDePlan {
+  id: number;
+  fecha: string;
+  monto: number;
+  saldo: number;
+}
+
+export interface PagoRecurrenteConFacturas extends PagoRecurrente {
+  /** Facturas vigentes del plan (sin anuladas), por fecha de vencimiento. */
+  facturas: FacturaDePlan[];
+  /** Suma de los saldos por pagar de esas facturas. */
+  pendiente: number;
+}
+
+async function listarPlanes(): Promise<PagoRecurrente[]> {
   const { data, error } = await tabla("recurring_payables")
     .select("*")
     .order("created_at", { ascending: false });
@@ -102,6 +117,74 @@ export async function listarRecurrentes(): Promise<PagoRecurrente[]> {
   return ((data ?? []) as Record<string, unknown>[]).map(mapa);
 }
 
+/** Planes con sus facturas y el saldo pendiente: tres consultas, sin N+1. */
+export async function listarRecurrentes(): Promise<
+  PagoRecurrenteConFacturas[]
+> {
+  const planes = await listarPlanes();
+  if (!planes.length) return [];
+
+  const { data: corridas, error } = await tabla("recurring_payable_runs")
+    .select("recurring_id, due_date, pending_record_id")
+    .not("pending_record_id", "is", null);
+  if (error) fallar(error);
+  const filas = (corridas ?? []) as unknown as {
+    recurring_id: string;
+    due_date: string;
+    pending_record_id: number;
+  }[];
+
+  const ids = [...new Set(filas.map((c) => Number(c.pending_record_id)))];
+  const saldos = new Map<number, { monto: number; saldo: number }>();
+  if (ids.length) {
+    const [calc, vigentes] = await Promise.all([
+      supabaseAdmin
+        .from("pending_records_computed")
+        .select("id,amount,due_to_pay")
+        .in("id", ids),
+      supabaseAdmin
+        .from("pending_records")
+        .select("id")
+        .in("id", ids)
+        .is("archived_at", null),
+    ]);
+    if (calc.error) fallar(calc.error);
+    if (vigentes.error) fallar(vigentes.error);
+    const activas = new Set((vigentes.data ?? []).map((r) => Number(r.id)));
+    for (const r of (calc.data ?? []) as unknown as Record<string, unknown>[]) {
+      const id = Number(r.id);
+      if (activas.has(id))
+        saldos.set(id, {
+          monto: Number(r.amount),
+          saldo: Number(r.due_to_pay),
+        });
+    }
+  }
+
+  return planes.map((plan) => {
+    const facturas = filas
+      .filter(
+        (c) =>
+          c.recurring_id === plan.id && saldos.has(Number(c.pending_record_id)),
+      )
+      .map((c) => ({
+        id: Number(c.pending_record_id),
+        fecha: c.due_date,
+        ...saldos.get(Number(c.pending_record_id))!,
+      }))
+      .sort((x, y) => x.fecha.localeCompare(y.fecha));
+    const pendiente = facturas.reduce(
+      (t, f) => (f.saldo > 0.005 ? t + f.saldo : t),
+      0,
+    );
+    return { ...plan, facturas, pendiente };
+  });
+}
+
+/**
+ * Crea el plan y factura ya los vencimientos ≤ hoy. La generación es best-effort:
+ * si falla, el plan queda creado y el error viaja en `generacion.errores`.
+ */
 export async function crearRecurrente(input: Partial<PagoRecurrenteInput>) {
   const plan = validar(input);
   const { data, error } = await tabla("recurring_payables")
@@ -113,7 +196,31 @@ export async function crearRecurrente(input: Partial<PagoRecurrenteInput>) {
     .select("*")
     .single();
   if (error) fallar(error);
-  return mapa(data as unknown as Record<string, unknown>);
+  const creado = mapa(data as unknown as Record<string, unknown>);
+
+  const generacion: ResultadoGeneracion = {
+    planes: 1,
+    generadas: 0,
+    detalle: [],
+    errores: [],
+  };
+  try {
+    await generarDePlan(creado, hoyRD(), false, generacion);
+  } catch (e) {
+    generacion.errores.push({
+      id: creado.id,
+      error: e instanceof Error ? e.message : "Error desconocido",
+    });
+  }
+
+  const { data: actual } = await tabla("recurring_payables")
+    .select("*")
+    .eq("id", creado.id)
+    .maybeSingle();
+  return {
+    plan: actual ? mapa(actual as unknown as Record<string, unknown>) : creado,
+    generacion,
+  };
 }
 
 /**
@@ -125,12 +232,15 @@ export async function actualizarRecurrente(
   id: string,
   cambios: Partial<PagoRecurrenteInput> & { active?: boolean },
 ) {
-  const { data: actual, error: errorLectura } = await tabla("recurring_payables")
+  const { data: actual, error: errorLectura } = await tabla(
+    "recurring_payables",
+  )
     .select("*")
     .eq("id", id)
     .maybeSingle();
   if (errorLectura) fallar(errorLectura);
-  if (!actual) throw new ContabilidadError("Pago recurrente no encontrado", 404);
+  if (!actual)
+    throw new ContabilidadError("Pago recurrente no encontrado", 404);
   const previo = mapa(actual as unknown as Record<string, unknown>);
 
   const { active, ...campos } = cambios;
@@ -193,76 +303,90 @@ export async function generarPendientes(
     detalle: [],
     errores: [],
   };
-  const planes = (await listarRecurrentes()).filter((p) => p.active);
+  const planes = (await listarPlanes()).filter((p) => p.active);
   resultado.planes = planes.length;
 
-  for (const plan of planes) {
-    const { data: corridas, error } = await tabla("recurring_payable_runs")
-      .select("due_date")
-      .eq("recurring_id", plan.id);
-    if (error) fallar(error);
-    const hechas = ((corridas ?? []) as unknown as { due_date: string }[]).map(
-      (c) => c.due_date,
-    );
-    const lote = loteDeVencimientos(plan, hoy, hechas);
-    if (lote.siguiente === undefined) continue;
-
-    let siguiente = lote.siguiente;
-    let fallo = false;
-    for (const fecha of lote.fechas) {
-      if (dryRun) {
-        resultado.detalle.push({
-          id: plan.id,
-          descripcion: plan.description,
-          fecha,
-        });
-        continue;
-      }
-      // La reserva va primero: si dos corridas coinciden, la segunda choca con
-      // la clave única y no duplica la factura.
-      const { error: errorReserva } = await tabla("recurring_payable_runs").insert(
-        { recurring_id: plan.id, due_date: fecha } as never,
-      );
-      if (errorReserva) {
-        if (errorReserva.code === "23505") continue;
-        fallar(errorReserva);
-      }
-      try {
-        const facturaId = await crearFactura(plan, fecha);
-        await tabla("recurring_payable_runs")
-          .update({ pending_record_id: facturaId } as never)
-          .eq("recurring_id", plan.id)
-          .eq("due_date", fecha);
-        resultado.generadas++;
-        resultado.detalle.push({
-          id: plan.id,
-          descripcion: plan.description,
-          fecha,
-          facturaId,
-        });
-      } catch (e) {
-        await tabla("recurring_payable_runs")
-          .delete()
-          .eq("recurring_id", plan.id)
-          .eq("due_date", fecha);
-        resultado.errores.push({
-          id: plan.id,
-          fecha,
-          error: e instanceof Error ? e.message : "Error desconocido",
-        });
-        // Se conserva el orden: la fecha fallida se reintenta mañana.
-        siguiente = fecha;
-        fallo = true;
-        break;
-      }
-    }
-    if (dryRun) continue;
-    const { error: errorAvance } = await tabla("recurring_payables")
-      .update({ next_due: siguiente, updated_at: new Date().toISOString() } as never)
-      .eq("id", plan.id);
-    if (errorAvance && !fallo) fallar(errorAvance);
-  }
+  for (const plan of planes) await generarDePlan(plan, hoy, dryRun, resultado);
   return resultado;
+}
+
+/**
+ * Factura los vencimientos ≤ hoy de un plan y avanza su `next_due`. Los errores
+ * de crear la factura se acumulan en `resultado`; los de la reserva se lanzan.
+ */
+export async function generarDePlan(
+  plan: PagoRecurrente,
+  hoy: string,
+  dryRun: boolean,
+  resultado: ResultadoGeneracion,
+): Promise<void> {
+  const { data: corridas, error } = await tabla("recurring_payable_runs")
+    .select("due_date")
+    .eq("recurring_id", plan.id);
+  if (error) fallar(error);
+  const hechas = ((corridas ?? []) as unknown as { due_date: string }[]).map(
+    (c) => c.due_date,
+  );
+  const lote = loteDeVencimientos(plan, hoy, hechas);
+  if (lote.siguiente === undefined) return;
+
+  let siguiente = lote.siguiente;
+  let fallo = false;
+  for (const fecha of lote.fechas) {
+    if (dryRun) {
+      resultado.detalle.push({
+        id: plan.id,
+        descripcion: plan.description,
+        fecha,
+      });
+      continue;
+    }
+    // La reserva va primero: si dos corridas coinciden, la segunda choca con
+    // la clave única y no duplica la factura.
+    const { error: errorReserva } = await tabla(
+      "recurring_payable_runs",
+    ).insert({ recurring_id: plan.id, due_date: fecha } as never);
+    if (errorReserva) {
+      if (errorReserva.code === "23505") continue;
+      fallar(errorReserva);
+    }
+    try {
+      const facturaId = await crearFactura(plan, fecha);
+      await tabla("recurring_payable_runs")
+        .update({ pending_record_id: facturaId } as never)
+        .eq("recurring_id", plan.id)
+        .eq("due_date", fecha);
+      resultado.generadas++;
+      resultado.detalle.push({
+        id: plan.id,
+        descripcion: plan.description,
+        fecha,
+        facturaId,
+      });
+    } catch (e) {
+      await tabla("recurring_payable_runs")
+        .delete()
+        .eq("recurring_id", plan.id)
+        .eq("due_date", fecha);
+      resultado.errores.push({
+        id: plan.id,
+        fecha,
+        error: e instanceof Error ? e.message : "Error desconocido",
+      });
+      // Se conserva el orden: la fecha fallida se reintenta mañana.
+      siguiente = fecha;
+      fallo = true;
+      break;
+    }
+  }
+  if (dryRun) return;
+  const { error: errorAvance } = await tabla("recurring_payables")
+    .update({
+      next_due: siguiente,
+      updated_at: new Date().toISOString(),
+    } as never)
+    .eq("id", plan.id);
+  if (errorAvance && !fallo) fallar(errorAvance);
 }
 
 async function crearFactura(plan: PagoRecurrente, fecha: string) {

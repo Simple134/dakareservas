@@ -1,5 +1,12 @@
 import { fetchAdmin } from "@/src/lib/locales/fetchAdmin";
+// Solo tipos: el import se borra al compilar y no arrastra el cliente de servicio.
+import type {
+  FacturaDePlan,
+  PagoRecurrenteConFacturas,
+} from "@/src/lib/data/recurrentes";
 import type { PagoRecurrente } from "@/src/lib/pagos/recurrencia";
+
+export type { FacturaDePlan, PagoRecurrenteConFacturas };
 
 export type PagoRecurrenteForm = Pick<
   PagoRecurrente,
@@ -32,7 +39,7 @@ async function enviar(
 /** `installed: false` cuando la migración no está aplicada. */
 export async function leerRecurrentes(): Promise<{
   installed: boolean;
-  items: PagoRecurrente[];
+  items: PagoRecurrenteConFacturas[];
 }> {
   const res = await fetchAdmin("/api/erp/recurringPayables");
   if (!res.ok) throw new Error(`pagos recurrentes ${res.status}`);
@@ -43,8 +50,20 @@ export async function leerRecurrentes(): Promise<{
   };
 }
 
-export const crearRecurrente = (datos: PagoRecurrenteForm) =>
-  enviar("POST", datos);
+/** Devuelve el plan y cuántas facturas se generaron al guardarlo. */
+export async function crearRecurrente(
+  datos: PagoRecurrenteForm,
+): Promise<{ plan: PagoRecurrente; generadas: number; errores: string[] }> {
+  const { plan, generacion } = (await enviar("POST", datos)) as unknown as {
+    plan: PagoRecurrente;
+    generacion: { generadas: number; errores: { error: string }[] };
+  };
+  return {
+    plan,
+    generadas: generacion.generadas,
+    errores: generacion.errores.map((e) => e.error),
+  };
+}
 
 export const actualizarRecurrente = (
   id: string,
