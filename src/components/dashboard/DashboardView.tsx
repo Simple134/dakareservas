@@ -67,7 +67,7 @@ export function DashboardView() {
   // Sin locales, facturas solas no son el total: se muestra "—", no media cifra.
   const sinLocales = "No se pudieron cargar los locales";
   const archivado = (monto: number) => ({
-    label: "De proyectos archivados (ya en facturas)",
+    label: "De proyectos archivados (incluido en el total)",
     value: moneyShort(monto),
   });
 
@@ -82,7 +82,7 @@ export function DashboardView() {
       title: "Cobrado",
       value: errorLocales ? "—" : moneyShort(m.collected),
       icon: "Wallet",
-      hint: errorLocales ? sinLocales : undefined,
+      hint: errorLocales ? sinLocales : "Incluye locales vendidos y reservados",
       detalle: errorLocales
         ? undefined
         : [
