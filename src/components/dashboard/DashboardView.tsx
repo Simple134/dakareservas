@@ -11,10 +11,9 @@ import { Plus, LogOut, Loader2, AlertTriangle } from "lucide-react";
 import { SearchInput } from "@/src/components/ui/search-input";
 import { FilterChip } from "@/src/components/ui/filter-chip";
 import { useRouter } from "next/navigation";
-import { useErp } from "@/src/context/ErpContext";
 import { useDashboardMetrics } from "@/src/hooks/useDashboardMetrics";
 import { moneyShort, moneyIn, count } from "@/src/lib/format";
-import { useAtrasoGlobal } from "@/src/hooks/useAtrasoGlobal";
+import { useLocalesGlobal } from "@/src/hooks/useLocalesGlobal";
 
 /* Hallmark · design-system: design.md · familia Workbench
  *
@@ -42,14 +41,16 @@ const normalizar = (t: string) =>
 
 export function DashboardView() {
   const { signOut } = useAuth();
-  const { pendingRecords } = useErp();
-  const m = useDashboardMetrics();
-  const router = useRouter();
   const {
     resumen: atraso,
-    cargando: cargandoAtraso,
-    error: errorAtraso,
-  } = useAtrasoGlobal();
+    porDivision,
+    cargando: cargandoLocales,
+    error: errorLocales,
+    planesError,
+  } = useLocalesGlobal();
+  const m = useDashboardMetrics(porDivision);
+  const router = useRouter();
+  const errorAtraso = errorLocales || planesError;
   const montoAtrasado =
     (["DOP", "USD"] as const)
       .filter((mo) => atraso.montos[mo])
@@ -63,19 +64,47 @@ export function DashboardView() {
     atraso.noCalculable > 0 && `${count(atraso.noCalculable)} no calculables`,
   ].filter(Boolean);
 
+  // Sin locales, facturas solas no son el total: se muestra "—", no media cifra.
+  const sinLocales = "No se pudieron cargar los locales";
+  const archivado = (monto: number) => ({
+    label: "De proyectos archivados (ya en facturas)",
+    value: moneyShort(monto),
+  });
+
   const kpis: KPI[] = [
     {
       title: "Facturado a clientes",
       value: moneyShort(m.salesNet),
       icon: "TrendingUp",
-      hint: `${count(m.invoiceCount)} facturas · neto de impuestos`,
+      hint: `${count(m.salesCount)} facturas de venta · neto de impuestos, sin locales`,
+    },
+    {
+      title: "Cobrado",
+      value: errorLocales ? "—" : moneyShort(m.collected),
+      icon: "Wallet",
+      hint: errorLocales ? sinLocales : undefined,
+      detalle: errorLocales
+        ? undefined
+        : [
+            { label: "Facturas", value: moneyShort(m.collectedInvoices) },
+            { label: "Locales", value: moneyShort(m.collectedLocales) },
+          ],
     },
     {
       title: "Por cobrar",
-      value: moneyShort(m.toCharge),
+      value: errorLocales ? "—" : moneyShort(m.toCharge),
       icon: "Receipt",
       href: "/admin/invoice?tipo=ventas",
-      hint: `${count(m.toChargeCount)} documentos pendientes`,
+      hint: errorLocales
+        ? sinLocales
+        : `${count(m.toChargeCount)} facturas pendientes`,
+      detalle: errorLocales
+        ? undefined
+        : [
+            { label: "Facturas", value: moneyShort(m.toChargeInvoices) },
+            { label: "Locales", value: moneyShort(m.toChargeLocales) },
+            ...(m.toChargeArchived > 0 ? [archivado(m.toChargeArchived)] : []),
+          ],
     },
     {
       title: "Por pagar",
@@ -83,6 +112,7 @@ export function DashboardView() {
       icon: "Wallet",
       href: "/admin/invoice?tipo=compras",
       hint: `${count(m.toPayCount)} documentos pendientes`,
+      detalle: m.toPayArchived > 0 ? [archivado(m.toPayArchived)] : undefined,
     },
     {
       title: "Proyectos en ejecución",
@@ -102,6 +132,14 @@ export function DashboardView() {
           (sinSaber.length > 0 ? ` · ${sinSaber.join(", ")}` : ""),
     },
   ];
+
+  const avisos = [
+    m.error && `${m.error}. Las cifras mostradas pueden estar incompletas.`,
+    errorLocales &&
+      "No se pudieron cargar los locales. Las tarjetas y el gráfico pueden estar incompletos.",
+    m.missingInvoices > 0 &&
+      `Faltan ${count(m.missingInvoices)} facturas por cargar. Las cifras están incompletas.`,
+  ].filter(Boolean);
 
   const [busqueda, setBusqueda] = useState("");
   const [estado, setEstado] = useState<EstadoFiltro>("all");
@@ -151,27 +189,32 @@ export function DashboardView() {
       />
 
       <PageBody className="space-y-5">
-        {m.error && (
+        {avisos.length > 0 && (
           <div className="flex items-start gap-2.5 rounded-[8px] border border-danger/20 bg-danger-soft px-4 py-3">
             <AlertTriangle
               className="mt-0.5 h-4 w-4 shrink-0 text-danger"
               strokeWidth={1.75}
               aria-hidden
             />
-            <p className="text-[0.8125rem] text-danger">
-              {m.error}. Las cifras mostradas pueden estar incompletas.
-            </p>
+            <div className="space-y-0.5 text-[0.8125rem] text-danger">
+              {avisos.map((a) => (
+                <p key={String(a)}>{a}</p>
+              ))}
+            </div>
           </div>
         )}
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {kpis.map((kpi) => (
             <KPICard
               key={kpi.title}
               kpi={kpi}
               loading={
                 m.isLoading ||
-                (kpi.title === "Clientes en atraso" && cargandoAtraso)
+                (["Cobrado", "Por cobrar", "Clientes en atraso"].includes(
+                  kpi.title,
+                ) &&
+                  cargandoLocales)
               }
             />
           ))}
@@ -196,10 +239,7 @@ export function DashboardView() {
               invoiceCount={m.invoiceCount}
             />
 
-            <ProjectChart
-              records={pendingRecords?.items ?? []}
-              projects={m.projects}
-            />
+            <ProjectChart records={m.records} projects={m.projects} />
 
             <section className="space-y-3">
               <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-rule pb-2">

@@ -160,6 +160,14 @@ ITBIS 18/16/0/exempt only; USD, ISC/CDT, line discounts and mixed taxed/exempt l
 Migration `20261209_ecf_documents.sql` applied 2026-12-09, but the company is not certified with the DGII yet:
 do not enable the flag in production. Check: `npx tsx scripts/ecf-check.ts`.
 
+Dashboard totals (`/admin`): `calcularTotales` in `src/lib/dashboard/totales.ts` is the pure calculation behind
+`useDashboardMetrics`; everything is summed from the invoice items with `aPesos` (not from `resume`, which includes
+test projects). Invoices of `PROYECTOS_DE_PRUEBA` (the archived "Ejemplo" divisions) are excluded from every total,
+count and chart. Receivable/payable use `dueToPay` as is (it can be negative). "Archived" means an invoice whose division
+is not in `divisions` (active only); it stays in the total and is shown as a breakdown. Locales (collected and balance
+of sold units, per division, from `useLocalesGlobal`) are added to Cobrado/Por cobrar and the project cards, never to
+`salesNet`/margin. Check: `npx tsx scripts/dashboard-totales-check.ts`.
+
 Verification scripts in `scripts/etl/`: `reconcile.mjs` (totals and states against the
 migrated source), `smoke.mjs` (functional writes, creates and cleans up after itself).
 

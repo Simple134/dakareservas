@@ -33,6 +33,8 @@ export type KPI = {
   changeType?: "positive" | "negative" | "neutral";
   /** Contexto de la cifra cuando no hay variación que mostrar. */
   hint?: string;
+  /** Desglose bajo la cifra, una fila por dato y sin truncar. */
+  detalle?: { label: string; value: string }[];
   icon: string;
   /** `danger` pinta cifra y contexto en rojo (p. ej. presupuesto excedido). */
   tone?: "danger";
@@ -142,6 +144,22 @@ export function KPICard({ kpi, loading = false }: KPICardProps) {
         >
           {kpi.hint ?? "\u00a0"}
         </p>
+      )}
+
+      {kpi.detalle && kpi.detalle.length > 0 && (
+        <dl className="mt-2 space-y-0.5 border-t border-rule pt-2">
+          {kpi.detalle.map((d) => (
+            <div
+              key={d.label}
+              className="flex items-baseline justify-between gap-3 text-[0.6875rem] text-ink-3"
+            >
+              <dt>{d.label}</dt>
+              <dd className="tabular shrink-0 font-semibold text-ink-2">
+                {d.value}
+              </dd>
+            </div>
+          ))}
+        </dl>
       )}
     </>
   );

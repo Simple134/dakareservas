@@ -41,7 +41,7 @@ export const BudgetChart = ({ series }: BudgetChartProps) => {
     labels: budgetData.map((p) => p.name),
     datasets: [
       {
-        label: "Facturado", // Was Presupuesto
+        label: "Facturado y vendido",
         data: budgetData.map((p) => p.facturado),
         backgroundColor: alpha(chart.gold, 0.85),
         borderColor: chart.gold,
@@ -80,6 +80,9 @@ export const BudgetChart = ({ series }: BudgetChartProps) => {
         beginAtZero: true,
         ticks: {
           callback: function (value: number | string) {
+            if (typeof value === "number" && value >= 1_000_000) {
+              return `RD$${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+            }
             if (typeof value === "number" && value >= 1000) {
               return `RD$${(value / 1000).toFixed(0)}k`;
             }

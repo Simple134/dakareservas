@@ -24,11 +24,11 @@ interface ErpContextProps {
 const ErpContext = createContext<ErpContextProps | undefined>(undefined);
 
 /* El dashboard agrega por proyecto y por estado, así que necesita el censo
- * completo de facturas, no una página. La organización tiene 97 documentos de
- * tipo INVOICE; 300 deja margen de años sin paginar. Si esto crece, la
+ * completo de facturas, no una página. Hoy son 130 facturas vigentes; 1000
+ * deja margen de años sin paginar (el dashboard avisa si no alcanza). Si crece, la
  * agregación se baja a Postgres (search_pending_records ya devuelve `resume`).
  */
-const CENSO_FACTURAS = "300";
+const CENSO_FACTURAS = "1000";
 
 export const ErpProvider = ({ children }: { children: ReactNode }) => {
   const [divisions, setDivisions] = useState<Division[]>([]);

@@ -123,6 +123,8 @@ export function ProjectCard({ project, onSelect }: ProjectCardProps) {
           {project.invoiceCount === 0
             ? "Sin facturas"
             : `${project.invoiceCount} factura${project.invoiceCount === 1 ? "" : "s"}`}
+          {project.soldCount > 0 &&
+            ` · ${project.soldCount} local${project.soldCount === 1 ? "" : "es"} vendido${project.soldCount === 1 ? "" : "s"}`}
         </span>
         <span className="ml-auto text-ink-3 transition-colors duration-[120ms] group-hover:text-gold">
           Abrir →
