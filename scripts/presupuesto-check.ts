@@ -11,10 +11,14 @@ import {
 } from "../src/lib/presupuesto/parsear";
 import { plantillaPresupuestoCSV } from "../src/lib/presupuesto/plantilla";
 import {
+  anexarPresupuesto,
   calcularPresupuesto,
+  codigosDuplicados,
+  codigosEnConflicto,
   siguienteCodigo,
   nuevoId,
 } from "../src/lib/presupuesto/calculo";
+import type { Partida, Presupuesto } from "../src/types/presupuesto";
 
 const ruta =
   process.argv[2] ??
@@ -336,6 +340,62 @@ const resumir = (filas: (string | number | null)[][]) => {
     "cantidad 0: se avisa",
     r.avisos.some((a) => a.includes("cantidad 0")),
     true,
+  );
+}
+
+// 9. Códigos únicos y códigos retirados.
+{
+  const partida = (codigo: string): Partida => ({
+    id: nuevoId("p"),
+    codigo,
+    descripcion: codigo,
+    cantidad: 1,
+    unidad: "P.A",
+    precioUnitario: 10,
+  });
+  const presupuesto = (
+    codigos: string[],
+    codigosRetirados?: string[],
+  ): Presupuesto => ({
+    version: 1,
+    zonas: [{ id: "z1", nombre: "A", partidas: codigos.map(partida) }],
+    indirectos: [],
+    moneda: "DOP",
+    codigosRetirados,
+  });
+  igual(
+    "duplicados: detecta mayúsculas y espacios",
+    [
+      ...codigosDuplicados(presupuesto(["P01", " p01 ", "P02", "", " "])),
+    ].join(),
+    "p01",
+  );
+  igual(
+    "duplicados: sin repetidos",
+    codigosDuplicados(presupuesto(["P01", "P02", "", ""])).size,
+    0,
+  );
+  igual(
+    "conflicto: código igual a uno retirado",
+    [...codigosEnConflicto(presupuesto(["P01", "p02"], ["P02"]))].join(),
+    "p02",
+  );
+  igual(
+    "siguiente código salta un retirado",
+    siguienteCodigo(presupuesto(["P01"], ["P05"])),
+    "P06",
+  );
+  const base = presupuesto(["P01"], ["P02"]);
+  const anexado = anexarPresupuesto(base, presupuesto(["P02", "P01"]));
+  igual(
+    "anexar: reasigna el código retirado y el repetido",
+    anexado.zonas[0].partidas.map((x) => x.codigo).join(),
+    "P01,P03,P04",
+  );
+  igual(
+    "anexar: conserva los códigos retirados",
+    anexado.codigosRetirados?.join(),
+    "P02",
   );
 }
 

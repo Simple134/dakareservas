@@ -3,6 +3,7 @@
 import { Plus, Upload, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Button } from "@/src/components/ui/button";
+import { ConfirmDialog } from "@/src/components/ui/confirm-dialog";
 import { Input } from "@/src/components/ui/input";
 import { NativeSelect } from "@/src/components/ui/native-select";
 import {
@@ -18,6 +19,10 @@ import { aPesos } from "@/src/lib/locales/moneda";
 import type { Avance } from "@/src/lib/presupuesto/avance";
 import {
   calcularPresupuesto,
+  codigosDuplicados,
+  codigosRetiradosEnUso,
+  nombreCategoria,
+  normalizar,
   nuevoId,
   PREFIJO_CATEGORIA,
   siguienteCodigo,
@@ -174,6 +179,14 @@ export function PresupuestoEditor({
   const conAvance = !!avance;
   const aDop = (n: number) => aPesos(n, value.moneda);
   const [zonaElegida, setZonaElegida] = useState("");
+  const [aQuitar, setAQuitar] = useState<{
+    nombre: string;
+    facturado: number;
+    gastado: number;
+    aplicar: () => void;
+  } | null>(null);
+  const repetidos = useMemo(() => codigosDuplicados(value), [value]);
+  const retirados = useMemo(() => codigosRetiradosEnUso(value), [value]);
   const avanceDe = (id: string) => ({
     facturado: avance?.porCategoria[id]?.facturado ?? 0,
     cobrado: avance?.porCategoria[id]?.cobrado ?? 0,
@@ -281,13 +294,66 @@ export function PresupuestoEditor({
       ),
     });
 
-  const quitarIndirecto = (id: string) =>
-    onChange({
-      ...value,
-      indirectos: value.indirectos
-        .filter((i) => i.id !== id)
-        .map((i) => (i.base === id ? { ...i, base: "directos" } : i)),
-    });
+  /** Sin facturas enlazadas quita directo; con ellas, pide confirmar antes. */
+  const confirmarQuitar = (
+    nombre: string,
+    ids: string[],
+    aplicar: () => void,
+  ) => {
+    const { facturado, cobrado, gastado } = sumaAvance(ids, 0);
+    if (facturado + cobrado + gastado > 0)
+      setAQuitar({ nombre, facturado, gastado, aplicar });
+    else aplicar();
+  };
+
+  /** Códigos que no deben reutilizarse: los de partidas con facturas, o todos si no hay datos de avance. */
+  const conRetirados = (partidas: Partida[]): Partial<Presupuesto> => {
+    const nuevos = partidas
+      .filter((p) => {
+        if (!avance) return true;
+        const a = avanceDe(`${PREFIJO_CATEGORIA}${p.id}`);
+        return a.facturado + a.cobrado + a.gastado > 0;
+      })
+      .map((p) => p.codigo.trim())
+      .filter(Boolean);
+    if (nuevos.length === 0) return {};
+    const lista = [...(value.codigosRetirados ?? [])];
+    for (const c of nuevos)
+      if (!lista.some((x) => normalizar(x) === normalizar(c))) lista.push(c);
+    return { codigosRetirados: lista };
+  };
+
+  const quitarPartida = (zona: ZonaPresupuesto, p: Partida) =>
+    confirmarQuitar(nombreCategoria(p), [`${PREFIJO_CATEGORIA}${p.id}`], () =>
+      onChange({
+        ...value,
+        ...conRetirados([p]),
+        zonas: value.zonas.map((z) =>
+          z.id === zona.id
+            ? { ...z, partidas: z.partidas.filter((x) => x.id !== p.id) }
+            : z,
+        ),
+      }),
+    );
+
+  const quitarZona = (zona: ZonaPresupuesto) =>
+    confirmarQuitar(`la zona ${zona.nombre}`, idsPartidas(zona), () =>
+      onChange({
+        ...value,
+        ...conRetirados(zona.partidas),
+        zonas: value.zonas.filter((z) => z.id !== zona.id),
+      }),
+    );
+
+  const quitarIndirecto = (ind: CostoIndirecto) =>
+    confirmarQuitar(ind.nombre, [`${PREFIJO_CATEGORIA}ind-${ind.id}`], () =>
+      onChange({
+        ...value,
+        indirectos: value.indirectos
+          .filter((i) => i.id !== ind.id)
+          .map((i) => (i.base === ind.id ? { ...i, base: "directos" } : i)),
+      }),
+    );
 
   const columnas = 6 + (conAvance ? 4 : 0) + (readOnly ? 0 : 1);
 
@@ -332,12 +398,7 @@ export function PresupuestoEditor({
             {!readOnly && (
               <BotonQuitar
                 etiqueta={`Quitar la zona ${zona.nombre}`}
-                onClick={() =>
-                  onChange({
-                    ...value,
-                    zonas: value.zonas.filter((z) => z.id !== zona.id),
-                  })
-                }
+                onClick={() => quitarZona(zona)}
               />
             )}
           </header>
@@ -381,12 +442,29 @@ export function PresupuestoEditor({
                         <Input
                           value={p.codigo}
                           aria-label="Código"
+                          state={
+                            repetidos.has(normalizar(p.codigo)) ||
+                            retirados.has(normalizar(p.codigo))
+                              ? "error"
+                              : "idle"
+                          }
+                          aria-describedby={`codigo-error-${p.id}`}
                           onChange={(e) =>
                             cambiarPartida(zona, p.id, {
                               codigo: e.target.value,
                             })
                           }
                         />
+                        <p
+                          id={`codigo-error-${p.id}`}
+                          className="mt-1 text-[0.75rem] text-danger empty:hidden"
+                        >
+                          {repetidos.has(normalizar(p.codigo))
+                            ? "Código repetido"
+                            : retirados.has(normalizar(p.codigo))
+                              ? "Lo usó una partida borrada con facturas"
+                              : null}
+                        </p>
                       </TableCell>
                       <TableCell>
                         <Input
@@ -458,12 +536,7 @@ export function PresupuestoEditor({
                     <TableCell>
                       <BotonQuitar
                         etiqueta={`Quitar ${p.codigo}`}
-                        onClick={() =>
-                          cambiarZona(zona.id, (z) => ({
-                            ...z,
-                            partidas: z.partidas.filter((x) => x.id !== p.id),
-                          }))
-                        }
+                        onClick={() => quitarPartida(zona, p)}
                       />
                     </TableCell>
                   )}
@@ -526,11 +599,7 @@ export function PresupuestoEditor({
 
       {!readOnly && (
         <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => agregarZona()}
-          >
+          <Button variant="outline" size="sm" onClick={() => agregarZona()}>
             <Plus className="h-3.5 w-3.5" strokeWidth={2} />
             Agregar zona
           </Button>
@@ -645,7 +714,7 @@ export function PresupuestoEditor({
                     <TableCell>
                       <BotonQuitar
                         etiqueta={`Quitar ${ind.nombre}`}
-                        onClick={() => quitarIndirecto(ind.id)}
+                        onClick={() => quitarIndirecto(ind)}
                       />
                     </TableCell>
                   )}
@@ -775,6 +844,26 @@ export function PresupuestoEditor({
           </Table>
         </section>
       )}
+
+      <ConfirmDialog
+        open={aQuitar !== null}
+        title="Quitar con facturas enlazadas"
+        description={
+          aQuitar ? (
+            <>
+              {aQuitar.nombre} tiene {dinero(aQuitar.facturado)} facturados y{" "}
+              {dinero(aQuitar.gastado)} gastados. Esas líneas de factura pasarán
+              a «sin partida».
+            </>
+          ) : null
+        }
+        confirmLabel="Quitar"
+        onCancel={() => setAQuitar(null)}
+        onConfirm={() => {
+          aQuitar?.aplicar();
+          setAQuitar(null);
+        }}
+      />
     </div>
   );
 }

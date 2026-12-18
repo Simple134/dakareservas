@@ -32,6 +32,8 @@ export interface Presupuesto {
   indirectos: CostoIndirecto[];
   moneda: "DOP" | "USD";
   archivo?: string;
+  /** Códigos de partidas borradas que tenían facturas; no se reutilizan, para que esas facturas no caigan en otra partida. */
+  codigosRetirados?: string[];
 }
 
 /** Importes derivados; nunca se guardan, siempre salen de `calcularPresupuesto`. */

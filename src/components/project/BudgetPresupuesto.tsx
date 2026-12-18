@@ -13,6 +13,7 @@ import {
   anexarPresupuesto,
   calcularPresupuesto,
   categoriasDesdePresupuesto,
+  codigosEnConflicto,
   PREFIJO_CATEGORIA,
 } from "@/src/lib/presupuesto/calculo";
 import {
@@ -76,6 +77,10 @@ export function BudgetPresupuesto({
   const extras = useMemo(() => extrasDe(metadata), [metadata]);
   const totalExtras = extras.reduce((s, c) => s + (Number(c.amount) || 0), 0);
   const calculo = useMemo(() => calcularPresupuesto(borrador), [borrador]);
+  const hayConflictos = useMemo(
+    () => codigosEnConflicto(borrador).size > 0,
+    [borrador],
+  );
 
   const resumen = useMemo(
     () =>
@@ -116,6 +121,12 @@ export function BudgetPresupuesto({
   };
 
   const guardar = async () => {
+    if (hayConflictos) {
+      setError(
+        "Hay códigos de partida repetidos o ya usados por partidas borradas con facturas. Corrígelos para guardar.",
+      );
+      return;
+    }
     setGuardando(true);
     setError(null);
     try {
@@ -203,7 +214,12 @@ export function BudgetPresupuesto({
                 <X className="mr-1.5 h-3.5 w-3.5" />
                 Cancelar
               </Button>
-              <Button size="sm" onClick={guardar} loading={guardando}>
+              <Button
+                size="sm"
+                onClick={guardar}
+                loading={guardando}
+                disabled={hayConflictos}
+              >
                 <Save className="mr-1.5 h-3.5 w-3.5" strokeWidth={2} />
                 Guardar presupuesto
               </Button>

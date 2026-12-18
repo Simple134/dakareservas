@@ -106,15 +106,59 @@ export function categoriasDesdePresupuesto(
   return categorias;
 }
 
-/** Siguiente código libre con el formato P01, P02… (P31 tras P30). */
-export function siguienteCodigo(p: Presupuesto): string {
-  let max = 0;
+/** Códigos normalizados que usan varias partidas; los vacíos se ignoran. */
+export function codigosDuplicados(p: Presupuesto): Set<string> {
+  const vistos = new Set<string>();
+  const repetidos = new Set<string>();
   for (const zona of p.zonas)
     for (const partida of zona.partidas) {
-      const n = /^P(\d+)$/i.exec(partida.codigo.trim())?.[1];
-      if (n) max = Math.max(max, Number(n));
+      const codigo = normalizar(partida.codigo);
+      if (!codigo) continue;
+      if (vistos.has(codigo)) repetidos.add(codigo);
+      vistos.add(codigo);
     }
+  return repetidos;
+}
+
+/** Códigos normalizados de partidas vigentes que coinciden con uno retirado. */
+export function codigosRetiradosEnUso(p: Presupuesto): Set<string> {
+  const retirados = new Set((p.codigosRetirados ?? []).map(normalizar));
+  const enUso = new Set<string>();
+  for (const zona of p.zonas)
+    for (const partida of zona.partidas) {
+      const codigo = normalizar(partida.codigo);
+      if (codigo && retirados.has(codigo)) enUso.add(codigo);
+    }
+  return enUso;
+}
+
+/** Repetidos o retirados: cualquiera impide guardar, porque las facturas enlazan por código. */
+export function codigosEnConflicto(p: Presupuesto): Set<string> {
+  return new Set([...codigosDuplicados(p), ...codigosRetiradosEnUso(p)]);
+}
+
+/** Siguiente código libre con el formato P01, P02… (P31 tras P30); cuenta también los retirados. */
+export function siguienteCodigo(p: Presupuesto): string {
+  let max = 0;
+  const considerar = (codigo: string) => {
+    const n = /^P(\d+)$/i.exec(codigo.trim())?.[1];
+    if (n) max = Math.max(max, Number(n));
+  };
+  for (const zona of p.zonas)
+    for (const partida of zona.partidas) considerar(partida.codigo);
+  for (const codigo of p.codigosRetirados ?? []) considerar(codigo);
   return `P${String(max + 1).padStart(2, "0")}`;
+}
+
+/** ¿El código ya lo usa una partida o lo retiró una partida borrada? */
+function codigoUsado(p: Presupuesto, codigo: string): boolean {
+  const buscado = normalizar(codigo);
+  return (
+    (p.codigosRetirados ?? []).some((c) => normalizar(c) === buscado) ||
+    p.zonas.some((z) =>
+      z.partidas.some((x) => normalizar(x.codigo) === buscado),
+    )
+  );
 }
 
 /** Anexa un presupuesto importado: zonas e indirectos con el mismo nombre se fusionan. */
@@ -138,14 +182,11 @@ export function anexarPresupuesto(
     }
     for (const partida of zn.partidas) {
       // El código identifica la partida en el proyecto: si ya existe, se reasigna.
-      const usado = zonas.some((z) =>
-        z.partidas.some(
-          (x) => normalizar(x.codigo) === normalizar(partida.codigo),
-        ),
-      );
       destino.partidas.push({
         ...partida,
-        codigo: usado ? siguienteCodigo(resultado) : partida.codigo,
+        codigo: codigoUsado(resultado, partida.codigo)
+          ? siguienteCodigo(resultado)
+          : partida.codigo,
       });
     }
   }
@@ -183,14 +224,11 @@ export function anexarPartidasAZona(
   if (!destino) return base;
   const resultado: Presupuesto = { ...base, zonas };
   for (const partida of nuevo.zonas.flatMap((z) => z.partidas)) {
-    const usado = zonas.some((z) =>
-      z.partidas.some(
-        (x) => normalizar(x.codigo) === normalizar(partida.codigo),
-      ),
-    );
     destino.partidas.push({
       ...partida,
-      codigo: usado ? siguienteCodigo(resultado) : partida.codigo,
+      codigo: codigoUsado(resultado, partida.codigo)
+        ? siguienteCodigo(resultado)
+        : partida.codigo,
     });
   }
   return resultado;
