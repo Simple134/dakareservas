@@ -44,8 +44,12 @@ export function calcularPresupuesto(p: Presupuesto): PresupuestoCalculado {
   let totalIndirectos = 0;
   for (const ind of p.indirectos) {
     // Una base que no sea un indirecto anterior cae a los gastos directos.
-    const base = indirectos[ind.base] ?? directos;
-    const importe = redondeo2((base * ind.porcentaje) / 100);
+    const importe =
+      ind.base === "fijo"
+        ? redondeo2(ind.montoFijo ?? 0)
+        : redondeo2(
+            ((indirectos[ind.base] ?? directos) * ind.porcentaje) / 100,
+          );
     indirectos[ind.id] = importe;
     totalIndirectos += importe;
   }
@@ -198,14 +202,18 @@ export function anexarPresupuesto(
     );
     if (existente) {
       existente.porcentaje = ind.porcentaje;
+      if (ind.base === "fijo") {
+        existente.base = "fijo";
+        existente.montoFijo = ind.montoFijo;
+      }
       idFinal.set(ind.id, existente.id);
     } else {
       idFinal.set(ind.id, ind.id);
       resultado.indirectos.push({
         ...ind,
         base:
-          ind.base === "directos"
-            ? "directos"
+          ind.base === "directos" || ind.base === "fijo"
+            ? ind.base
             : (idFinal.get(ind.base) ?? "directos"),
       });
     }

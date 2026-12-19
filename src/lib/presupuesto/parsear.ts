@@ -270,7 +270,12 @@ export function filasAPresupuesto(filas: Celda[][]): ResultadoParseo {
     col[campo] === undefined ? undefined : f[col[campo]!];
 
   const zonas: ZonaPresupuesto[] = [];
-  const brutos: { nombre: string; pct: number; base: number | null }[] = [];
+  const brutos: {
+    nombre: string;
+    pct: number;
+    base: number | null;
+    fijo?: number;
+  }[] = [];
   const subtotales: { zona: string; valor: number }[] = [];
   const totales: ResultadoParseo["totalesArchivo"] = {};
   let zonaActual: ZonaPresupuesto | null = null;
@@ -317,7 +322,9 @@ export function filasAPresupuesto(filas: Celda[][]): ResultadoParseo {
 
     if (enIndirectos) {
       const pct = aPorcentaje(b);
-      if (texto(a) && pct !== null)
+      if (texto(a) && importe && !pct)
+        brutos.push({ nombre: texto(a), pct: 0, base: null, fijo: importe });
+      else if (texto(a) && pct !== null)
         brutos.push({ nombre: texto(a), pct, base: aNumero(c) });
       continue;
     }
@@ -406,7 +413,7 @@ export function filasAPresupuesto(filas: Celda[][]): ResultadoParseo {
   const indirectos: CostoIndirecto[] = [];
   const importes: number[] = [];
   for (const br of brutos) {
-    let base = "directos";
+    let base = br.fijo ? "fijo" : "directos";
     if (br.base !== null && Math.abs(br.base - directos) > 0.01) {
       const i = importes.findIndex((m) => Math.abs(m - br.base!) <= 0.01);
       if (i >= 0) base = indirectos[i].id;
@@ -420,6 +427,7 @@ export function filasAPresupuesto(filas: Celda[][]): ResultadoParseo {
       nombre: br.nombre,
       porcentaje: br.pct,
       base,
+      ...(br.fijo ? { montoFijo: br.fijo } : {}),
     };
     indirectos.push(ind);
     importes.push(

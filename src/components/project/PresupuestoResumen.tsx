@@ -27,13 +27,7 @@ interface FilaProps {
   gastado: number;
 }
 
-function Fila({
-  codigo,
-  nombre,
-  importe,
-  presupuestado,
-  gastado,
-}: FilaProps) {
+function Fila({ codigo, nombre, importe, presupuestado, gastado }: FilaProps) {
   const titulo = codigo ? `${codigo} · ${nombre}` : nombre;
   return (
     <li className="px-4 py-3">
@@ -152,7 +146,11 @@ export function PresupuestoResumen({
         {presupuesto.indirectos.map((ind) => (
           <Fila
             key={ind.id}
-            nombre={`${ind.nombre} (${ind.porcentaje} %)`}
+            nombre={
+              ind.base === "fijo"
+                ? ind.nombre
+                : `${ind.nombre} (${ind.porcentaje} %)`
+            }
             importe={calc.indirectos[ind.id] ?? 0}
             presupuestado={aDop(calc.indirectos[ind.id] ?? 0)}
             {...avanceDe(`${PREFIJO_CATEGORIA}ind-${ind.id}`)}

@@ -649,10 +649,12 @@ export function PresupuestoEditor({
             {value.indirectos.map((ind, idx) => {
               const anteriores = value.indirectos.slice(0, idx);
               const nombreBase =
-                ind.base === "directos"
-                  ? "Gastos directos"
-                  : (value.indirectos.find((i) => i.id === ind.base)?.nombre ??
-                    "Gastos directos");
+                ind.base === "fijo"
+                  ? "Monto fijo"
+                  : ind.base === "directos"
+                    ? "Gastos directos"
+                    : (value.indirectos.find((i) => i.id === ind.base)
+                        ?.nombre ?? "Gastos directos");
               return (
                 <TableRow key={ind.id}>
                   <TableCell>
@@ -670,7 +672,19 @@ export function PresupuestoEditor({
                   </TableCell>
                   <TableCell numeric>
                     {readOnly ? (
-                      `${ind.porcentaje} %`
+                      ind.base === "fijo" ? (
+                        dinero(ind.montoFijo ?? 0)
+                      ) : (
+                        `${ind.porcentaje} %`
+                      )
+                    ) : ind.base === "fijo" ? (
+                      <NumeroInput
+                        valor={ind.montoFijo ?? 0}
+                        aria-label="Monto fijo"
+                        onValor={(n) =>
+                          cambiarIndirecto(ind.id, { montoFijo: n })
+                        }
+                      />
                     ) : (
                       <NumeroInput
                         valor={ind.porcentaje}
@@ -689,10 +703,19 @@ export function PresupuestoEditor({
                         value={ind.base}
                         aria-label="Base de cálculo"
                         onChange={(e) =>
-                          cambiarIndirecto(ind.id, { base: e.target.value })
+                          cambiarIndirecto(
+                            ind.id,
+                            e.target.value === "fijo"
+                              ? {
+                                  base: "fijo",
+                                  montoFijo: calc.indirectos[ind.id] ?? 0,
+                                }
+                              : { base: e.target.value },
+                          )
                         }
                       >
                         <option value="directos">Gastos directos</option>
+                        <option value="fijo">Monto fijo (no depende)</option>
                         {anteriores.map((a) => (
                           <option key={a.id} value={a.id}>
                             {a.nombre}

@@ -399,5 +399,43 @@ const resumir = (filas: (string | number | null)[][]) => {
   );
 }
 
+// Indirecto de monto fijo: no depende de nada y otro puede usarlo como base.
+{
+  const fijo: Presupuesto = {
+    version: 1,
+    moneda: "DOP",
+    zonas: [
+      {
+        id: "z1",
+        nombre: "Z",
+        partidas: [
+          {
+            id: "p1",
+            codigo: "P01",
+            descripcion: "x",
+            cantidad: 1,
+            unidad: "UND",
+            precioUnitario: 100000,
+          },
+        ],
+      },
+    ],
+    indirectos: [
+      {
+        id: "f",
+        nombre: "Fijo",
+        porcentaje: 0,
+        base: "fijo",
+        montoFijo: 50000,
+      },
+      { id: "d", nombre: "Sobre fijo", porcentaje: 10, base: "f" },
+    ],
+  };
+  const c = calcularPresupuesto(fijo);
+  igual("fijo: importe", c.indirectos.f, 50000);
+  igual("fijo: otro indirecto sobre el fijo", c.indirectos.d, 5000);
+  igual("fijo: total", c.total, 155000);
+}
+
 console.log(fallos ? `\n${fallos} fallos` : "\nTodo OK");
 process.exit(fallos ? 1 : 0);

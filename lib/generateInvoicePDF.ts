@@ -188,11 +188,7 @@ export async function construirInvoicePDF(data: InvoicePDFData) {
   const gImporte = { x: margin + 410, w: 102 };
 
   const drawTableHeader = (y: number) => {
-    const cab = (
-      text: string,
-      c: { x: number; w: number },
-      align?: "right",
-    ) =>
+    const cab = (text: string, c: { x: number; w: number }, align?: "right") =>
       dibujarAjustado(page, text, {
         x: c.x,
         y,
@@ -267,11 +263,16 @@ export async function construirInvoicePDF(data: InvoicePDFData) {
           maximumFractionDigits: 2,
         });
         return [
-          celdaEnvuelta(`${l.indirecto.nombre} (${pct} %)`, {
-            ...base,
-            x: gCod.x,
-            width: anchoEtiqueta,
-          }),
+          celdaEnvuelta(
+            l.indirecto.base === "fijo"
+              ? l.indirecto.nombre
+              : `${l.indirecto.nombre} (${pct} %)`,
+            {
+              ...base,
+              x: gCod.x,
+              width: anchoEtiqueta,
+            },
+          ),
           importe,
         ];
       }

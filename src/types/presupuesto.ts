@@ -22,8 +22,10 @@ export interface CostoIndirecto {
   nombre: string;
   /** 10 significa 10 %. */
   porcentaje: number;
-  /** "directos" o el id de un costo indirecto anterior en la lista. */
+  /** "directos", "fijo" (monto fijo, no depende de nada) o el id de un costo indirecto anterior en la lista. */
   base: string;
+  /** Importe en la moneda del presupuesto; solo se usa cuando base === "fijo". */
+  montoFijo?: number;
 }
 
 export interface Presupuesto {
