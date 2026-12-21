@@ -510,6 +510,35 @@ function variantesDoc(): Variante[] {
     })),
   });
   v.push({
+    id: "h-usd-con-tasa",
+    casos: [
+      ...RET.map((r) => ({
+        nombre: `ret${r}`,
+        datos: docDatos({
+          elements: [
+            el(1, { price: 999999999999.99, quantity: 1234 }),
+            el(2, { price: 1250.5, quantity: 3 }),
+          ],
+          rec: {
+            currency: "USD",
+            metadata: { exchangeRate: 62.8123 },
+            paid: 500,
+            dueToPay: 1000,
+          },
+          extra: { applyRetention: r > 0, retentionRate: r },
+        }),
+      })),
+      ...Array.from({ length: 40 }, (_, k) => ({
+        nombre: `k${k}`,
+        datos: docDatos({
+          elements: Array.from({ length: k }, (_, i) => el(i + 1)),
+          rec: { currency: "USD", metadata: { exchangeRate: 62.8 } },
+          extra: { applyRetention: true, retentionRate: 0.1 },
+        }),
+      })),
+    ],
+  });
+  v.push({
     id: "g-vacios-nulos",
     casos: [
       {

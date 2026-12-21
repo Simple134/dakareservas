@@ -43,6 +43,11 @@ export async function construirQuotePDF(data: QuotePDFData) {
     category = "",
   } = data;
 
+  // Documento en dólares: símbolo US$ y, si hay tasa, el total en pesos.
+  const esUsd = quote.currency === "USD";
+  const sim = esUsd ? "US$" : "RD$";
+  const tasaDoc = Number(quote.metadata?.exchangeRate);
+
   const pdfDoc = await PDFDocument.create();
   let page = pdfDoc.addPage([612, 792]); // Carta
   const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
@@ -380,10 +385,10 @@ export async function construirQuotePDF(data: QuotePDFData) {
   const pct = `${(retentionRate * 100).toFixed(0)}%`;
 
   const totalRows: { label: string; amount: string; bold?: boolean }[] = [
-    { label: "SUBTOTAL RD$", amount: money(totalAmount) },
+    { label: `SUBTOTAL ${sim}`, amount: money(totalAmount) },
   ];
   if (totalItbis > 0 && !is2PercentRetention) {
-    totalRows.push({ label: "ITBIS RD$", amount: money(totalItbis) });
+    totalRows.push({ label: `ITBIS ${sim}`, amount: money(totalItbis) });
   }
   let finalTotal = grandTotal;
   if (applyRetention && retentionRate > 0) {
@@ -420,7 +425,13 @@ export async function construirQuotePDF(data: QuotePDFData) {
     receivedByX - 8 - margin,
   );
   const blockHeight =
-    40 + (signLines.length - 1) * 12 + 15 + 25 + totalRows.length * 18 + 5;
+    40 +
+    (signLines.length - 1) * 12 +
+    15 +
+    25 +
+    totalRows.length * 18 +
+    5 +
+    (esUsd && tasaDoc > 0 ? 14 : 0);
   if (flujo.y - blockHeight < 45) {
     page = pdfDoc.addPage([612, 792]);
     flujo.y = height - margin;
@@ -485,7 +496,7 @@ export async function construirQuotePDF(data: QuotePDFData) {
   };
   for (const r of totalRows) drawTotal(r.label, r.amount, !!r.bold, 10);
   drawTotal(
-    is10Percent ? "TOTAL PAGO RD$" : "TOTAL RD$",
+    is10Percent ? `TOTAL PAGO ${sim}` : `TOTAL ${sim}`,
     money(finalTotal),
     true,
     11,
@@ -499,6 +510,22 @@ export async function construirQuotePDF(data: QuotePDFData) {
     thickness: 1,
     color: black,
   });
+
+  if (esUsd && tasaDoc > 0) {
+    dibujarAjustado(
+      page,
+      `Tasa: RD$${money(tasaDoc)} por US$1 · Total en pesos: RD$${money(finalTotal * tasaDoc)}`,
+      {
+        x: margin,
+        y: yPosition - 12,
+        width: right - margin,
+        font,
+        size: 8,
+        align: "right",
+        minSize: 6,
+      },
+    );
+  }
 
   const now = new Date();
   const printed = `Impreso al ${now.toLocaleDateString("es-DO", {

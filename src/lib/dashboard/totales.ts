@@ -167,10 +167,12 @@ export function calcularTotales(
   for (const item of items) {
     // isSell se serializa como 0/1, no como booleano.
     const esVenta = Number(item.isSell) === 1;
-    const subTotal = aPesos(item.subTotal, item.currency);
-    const debe = aPesos(item.dueToPay, item.currency);
-    const pagado = aPesos(item.paid, item.currency);
-    const impuestos = aPesos(item.taxes, item.currency);
+    // Un documento en dólares se lleva a pesos con la tasa que se le fijó al crearlo.
+    const tasa = Number(item.metadata?.exchangeRate) || null;
+    const subTotal = aPesos(item.subTotal, item.currency, tasa);
+    const debe = aPesos(item.dueToPay, item.currency, tasa);
+    const pagado = aPesos(item.paid, item.currency, tasa);
+    const impuestos = aPesos(item.taxes, item.currency, tasa);
     const pendiente = item.dueToPay > 0 ? 1 : 0;
     const arch = archivada(item) ? debe : 0;
 
@@ -195,7 +197,7 @@ export function calcularTotales(
       const a = acc(item.divisionId);
       a.count += 1;
       if (esVenta) {
-        a.invoiced += aPesos(item.amount, item.currency);
+        a.invoiced += aPesos(item.amount, item.currency, tasa);
         a.collected += pagado;
       } else if (esVigente(item)) {
         // Mismo filtro que el avance por partida: sin anuladas ni cotizaciones.

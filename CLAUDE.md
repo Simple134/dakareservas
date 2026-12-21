@@ -129,6 +129,12 @@ while any generated invoice has a balance (`listarRecurrentes` joins runs → `p
 Pagar/Ver/Editar/PDF per invoice wired to the invoices page handlers. Check:
 `npx tsx scripts/recurrencia-check.ts`.
 
+Deleting a document: "Eliminar" (FinancesModule and `/admin/invoice`, also in Historial) calls
+`DELETE /api/erp/pendingRecord/[id]` (admin, via `fetchAdmin`) → `deletePendingRecord`: hard delete
+(lines, taxes, payments and events cascade), removes attachments from Storage unless another document
+references the same `s3Key`, and the journal sync voids its entries. A live e-CF (`ecf_documents` without
+error and not REJECTED/ERROR) blocks it with 409. "Archivar" (PATCH, `archived_at`) stays for non-quotes.
+
 Group payment (Facturas tab): `payPendingRecordsGroup` (`src/lib/data/records.ts`, route
 `/api/erp/pendingRecord/payGroup`) validates everything first (same beneficiary, isSell and
 currency, balance > 0), splits the amount oldest-first with `src/lib/pagos/repartir.ts`, then calls
@@ -167,6 +173,19 @@ count and chart. Receivable/payable use `dueToPay` as is (it can be negative). "
 is not in `divisions` (active only); it stays in the total and is shown as a breakdown. Locales (collected and balance
 of sold units, per division, from `useLocalesGlobal`) are added to Cobrado/Por cobrar and the project cards, never to
 `salesNet`/margin. Check: `npx tsx scripts/dashboard-totales-check.ts`.
+
+Documentos en USD: cotizaciones, órdenes y facturas (compra y venta) se crean y editan en US$ desde `CreateInvoice` /
+`EditInvoiceDialog` (selector y tasa en `MonedaDocumento.tsx`, tasa del día precargada y editable). La tasa del documento
+es `metadata.exchangeRate` (pesos por US$1, solo en USD; `createPendingRecord` y `updatePendingRecord` la persisten sin
+borrar el resto de la metadata). Los importes del documento quedan en su moneda; el equivalente en pesos se calcula con esa
+tasa (`aPesos(monto, moneda, tasa)`) en el dashboard, el avance por partida, Cuenta corriente y los PDF (que añaden
+"Tasa · Total en pesos"). E31/E32 solo en pesos. `search_pending_records.resume` mezcla monedas, así que los KPI de
+Finanzas leen `saldos` (`saldosPorMoneda`, pedido con `conSaldos=true` a `/api/erp/pendingRecord`): pesos como cifra y
+dólares aparte, nunca sumados. Los pagos mandan `currency` y, en USD, `amountConversion` (monto x tasa del día; el pago
+en grupo lo calcula en el servidor). `20261221_asientos_usd.sql` (aplicada 2026-12-21) hace que el diario asiente los USD en
+pesos con la tasa del documento (62.8 si falta); en pesos la vista produce exactamente el mismo
+texto que antes, porque cambiar la escala de un número cambia `source_hash` y la sincronización
+recrearía asientos. En el formulario la tasa no se edita: en US$ es siempre la de venta del día.
 
 Verification scripts in `scripts/etl/`: `reconcile.mjs` (totals and states against the
 migrated source), `smoke.mjs` (functional writes, creates and cleans up after itself).

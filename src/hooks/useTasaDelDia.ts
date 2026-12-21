@@ -11,7 +11,11 @@ let resuelta: TasaDelDia | null = null;
 const cargar = () =>
   (consulta ??= fetchTasaDelDia()
     .then((t) => (resuelta = t))
-    .catch(() => null));
+    .catch(() => {
+      // Un fallo no se cachea: la próxima apertura vuelve a intentarlo.
+      consulta = null;
+      return null;
+    }));
 
 /** "RD$61.67 por US$1 · Banco Central, 01 dic" */
 export function etiquetaTasa(t: TasaDelDia): string {
@@ -27,7 +31,8 @@ export function etiquetaTasa(t: TasaDelDia): string {
 
 export function useTasaDelDia(activo = true) {
   const [tasa, setTasa] = useState<TasaDelDia | null>(resuelta);
-  const [cargando, setCargando] = useState(activo && !resuelta);
+  // La consulta de este componente ya respondió (con tasa o con fallo).
+  const [respondio, setRespondio] = useState(false);
 
   useEffect(() => {
     if (!activo || resuelta) return;
@@ -35,12 +40,14 @@ export function useTasaDelDia(activo = true) {
     cargar().then((t) => {
       if (!vigente) return;
       setTasa(t);
-      setCargando(false);
+      setRespondio(true);
     });
     return () => {
       vigente = false;
     };
   }, [activo]);
 
-  return { tasa, cargando };
+  // `resuelta` puede haber llegado por otro componente después del montaje.
+  const actual = tasa ?? resuelta;
+  return { tasa: actual, cargando: activo && !actual && !respondio };
 }

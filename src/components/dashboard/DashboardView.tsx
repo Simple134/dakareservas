@@ -1,5 +1,5 @@
 "use client";
-import { useAuth } from "@/src/hooks/useAuth";
+import { DolarHoyModal } from "@/src/components/dashboard/DolarHoyModal";
 import { KPICard, KPI } from "@/src/components/dashboard/KPICard";
 import { ProjectCard } from "@/src/components/dashboard/ProjectCard";
 import { ProjectChart } from "@/src/components/dashboard/ProjectChart";
@@ -7,7 +7,7 @@ import { BenefitsCard } from "@/src/components/dashboard/BenefitsCard";
 import { PageHeader, PageBody } from "@/src/components/ui/page-header";
 import { Button } from "@/src/components/ui/button";
 import { useMemo, useState } from "react";
-import { Plus, LogOut, Loader2, AlertTriangle } from "lucide-react";
+import { Plus, Loader2, AlertTriangle } from "lucide-react";
 import { SearchInput } from "@/src/components/ui/search-input";
 import { FilterChip } from "@/src/components/ui/filter-chip";
 import { useRouter } from "next/navigation";
@@ -40,7 +40,7 @@ const normalizar = (t: string) =>
     .toLowerCase();
 
 export function DashboardView() {
-  const { signOut } = useAuth();
+  const [dolarAbierto, setDolarAbierto] = useState(false);
   const {
     resumen: atraso,
     porDivision,
@@ -171,14 +171,17 @@ export function DashboardView() {
 
   return (
     <>
+      <DolarHoyModal
+        open={dolarAbierto}
+        onClose={() => setDolarAbierto(false)}
+      />
       <PageHeader
         title="Panel ejecutivo"
         description="Cartera de proyectos, facturación y cobranza de Daka Dominicana."
         actions={
           <>
-            <Button variant="ghost" size="sm" onClick={signOut}>
-              <LogOut className="mr-1.5 h-4 w-4" strokeWidth={1.75} />
-              Cerrar sesión
+            <Button variant="ghost" onClick={() => setDolarAbierto(true)}>
+              Dólar hoy
             </Button>
             <Button onClick={() => router.push("/admin/projects/create")}>
               <Plus className="mr-1.5 h-4 w-4" strokeWidth={2} />

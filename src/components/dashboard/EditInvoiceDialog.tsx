@@ -13,6 +13,11 @@ import {
 import { Modal } from "@/src/components/ui/modal";
 import { Button } from "@/src/components/ui/button";
 import {
+  EnPesos,
+  MonedaDocumento,
+  tasaValida,
+} from "@/src/components/dashboard/MonedaDocumento";
+import {
   AgregarDesdePresupuestoModal,
   PartidaSelect,
   type LineaDePresupuesto,
@@ -160,6 +165,11 @@ export function EditInvoiceDialog({
   });
 
   const watchElements = watch("elements");
+  const moneda = watch("currency") === "USD" ? "USD" : "DOP";
+  const [tasaTexto, setTasaTexto] = useState(() => {
+    const t = Number(record.metadata?.exchangeRate);
+    return t > 0 ? String(t) : "";
+  });
 
   // Fetch beneficiaries
   useEffect(() => {
@@ -548,6 +558,12 @@ export function EditInvoiceDialog({
   const validar = (data: Partial<PendingRecord>): boolean => {
     clearErrors();
     let valido = true;
+    if (data.currency === "USD" && !tasaValida(tasaTexto)) {
+      setError("currency", {
+        message: "No hay tasa del día para convertir a pesos. Espera a que cargue o intenta más tarde.",
+      });
+      valido = false;
+    }
 
     if (!data.divisionId) {
       setError("divisionId", { message: "Elige el proyecto." });
@@ -612,6 +628,15 @@ export function EditInvoiceDialog({
         beneficiaryId: data.beneficiaryId,
         divisionId: data.divisionId,
         description: descripcion.trim() || descripcionSugerida,
+        currency: data.currency,
+        // La metadata se mezcla en el servidor: solo se toca la tasa.
+        ...((data.currency === "USD" ||
+          Boolean(record.metadata?.exchangeRate)) && {
+          metadata: {
+            exchangeRate:
+              data.currency === "USD" ? tasaValida(tasaTexto) : null,
+          },
+        }),
       };
 
       const recordResponse = await fetch(`/api/erp/pendingRecord/update`, {
@@ -648,7 +673,7 @@ export function EditInvoiceDialog({
   const formatCurrency = (amount: number) => {
     return new Intl.NumberFormat("es-DO", {
       style: "currency",
-      currency: "DOP",
+      currency: moneda,
       minimumFractionDigits: 2,
     }).format(amount);
   };
@@ -744,6 +769,21 @@ export function EditInvoiceDialog({
                 className="h-10 w-full rounded-[8px] border border-rule-strong bg-paper px-3 text-[0.8125rem] text-ink placeholder:text-ink-3 transition-colors duration-[120ms] hover:border-ink-3 focus:border-gold focus:outline-2 focus:outline-offset-[-1px] focus:outline-gold disabled:cursor-not-allowed disabled:bg-paper-3 disabled:text-ink-3"
               />
             </div>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-4">
+            <MonedaDocumento
+              idBase="editar"
+              moneda={moneda}
+              onMoneda={(m) => {
+                setValue("currency", m);
+                clearErrors("currency");
+              }}
+              tasa={tasaTexto}
+              onTasa={setTasaTexto}
+              error={errors.currency?.message as string | undefined}
+              disabled={isSubmitting}
+            />
           </div>
 
           <div className="mt-4">
@@ -1284,15 +1324,19 @@ export function EditInvoiceDialog({
                   {formatCurrency(subtotal)}
                 </span>
               </div>
+              <EnPesos monto={subtotal} moneda={moneda} tasa={tasaTexto} />
 
               {/* ITBIS — hidden for 2% since total is subtotal-only */}
               {!(isPurchaseRetention && is2Percent) && (
-                <div className="flex justify-between text-sm">
-                  <span className="text-success">ITBIS (por elemento):</span>
-                  <span className="font-medium text-success">
-                    {formatCurrency(taxAmount)}
-                  </span>
-                </div>
+                <>
+                  <div className="flex justify-between text-sm">
+                    <span className="text-success">ITBIS (por elemento):</span>
+                    <span className="font-medium text-success">
+                      {formatCurrency(taxAmount)}
+                    </span>
+                  </div>
+                  <EnPesos monto={taxAmount} moneda={moneda} tasa={tasaTexto} />
+                </>
               )}
 
               {/* 2%: Hide ITBIS, show ISR deduction from subtotal */}
@@ -1356,6 +1400,7 @@ export function EditInvoiceDialog({
                     {formatCurrency(total)}
                   </span>
                 </div>
+                <EnPesos monto={total} moneda={moneda} tasa={tasaTexto} />
                 {record.payments && record.payments.length > 0 && (
                   <div className="flex justify-between mt-2">
                     <span className="text-sm font-medium text-success">

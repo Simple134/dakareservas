@@ -23,7 +23,9 @@ import type {
   PayGroupResult,
   PendingRecordElement,
 } from "@/src/types/erp";
+import { deleteFile } from "./files";
 import { emisionPronesoftActiva, emitirEcfDeRegistro } from "./ecf";
+import { getTasaDelDia } from "./tasaDelDia";
 import { ErrorValidacionPago, repartirPago } from "@/src/lib/pagos/repartir";
 
 /**
@@ -103,6 +105,49 @@ export async function searchPendingRecords(
   } as V2GetPendingRecordsResponse;
 }
 
+/**
+ * Saldo pendiente por moneda. `resume` de `search_pending_records` suma importes
+ * de monedas distintas en una sola cifra; aquí se agrupa por `currency` y `is_sell`,
+ * con los mismos filtros que la lista de Finanzas.
+ */
+export async function saldosPorMoneda(f: {
+  divisionId: number;
+  type: string;
+  isSell?: boolean;
+}): Promise<{ currency: string; isSell: boolean; saldo: number }[]> {
+  const suma = new Map<string, number>();
+  const TAM = 1000;
+  for (let desde = 0; ; desde += TAM) {
+    let q = supabaseAdmin
+      .from("pending_records_computed")
+      .select("due_to_pay, currency, is_sell")
+      .eq("division_id", f.divisionId)
+      .eq("type", f.type)
+      .eq("state", "PENDING")
+      .is("archived_at", null)
+      .order("id")
+      .range(desde, desde + TAM - 1);
+    if (f.isSell !== undefined) q = q.eq("is_sell", f.isSell);
+    if (f.type === "QUOTE" || f.type === "ORDER")
+      q = q.is("source_pending_record_id", null);
+    const { data, error } = await q;
+    if (error) fallar("calcular saldos por moneda", error);
+    for (const r of data ?? []) {
+      const k = `${r.currency ?? "DOP"}|${r.is_sell ? 1 : 0}`;
+      suma.set(k, (suma.get(k) ?? 0) + Number(r.due_to_pay ?? 0));
+    }
+    if ((data?.length ?? 0) < TAM) break;
+  }
+  return [...suma].map(([k, saldo]) => {
+    const [currency, v] = k.split("|");
+    return {
+      currency,
+      isSell: v === "1",
+      saldo: Math.round(saldo * 100) / 100,
+    };
+  });
+}
+
 export async function getPendingRecordById(
   id: number,
 ): Promise<PendingRecord | null> {
@@ -158,6 +203,11 @@ export async function createPendingRecord(
   if (!TIPOS_NCF.includes(ncfType))
     rechazarNcf(400, "Tipo de comprobante inválido.");
   const clientTaxId = payload.clientTaxId?.trim() || undefined;
+  if (payload.currency === "USD" && llevaNcf && ncfType !== "NORMAL")
+    rechazarNcf(
+      400,
+      "Los comprobantes electrónicos (E31/E32) solo se emiten en pesos.",
+    );
   if (llevaNcf && ncfType === "TAX_CREDIT_ELECTRONIC") {
     await exigirRncParaE31(clientTaxId, payload.beneficiaryId);
   }
@@ -196,7 +246,11 @@ export async function createPendingRecord(
         : "32"
       : undefined;
     const archivos = archivosValidos(payload.files);
-    if (clientTaxId || ecfTipo || archivos.length > 0) {
+    // Tasa del documento: solo en dólares, para llevarlo a pesos con la misma cifra siempre.
+    const tasa = Number(payload.exchangeRate);
+    const exchangeRate =
+      payload.currency === "USD" && tasa > 0 ? tasa : undefined;
+    if (clientTaxId || ecfTipo || archivos.length > 0 || exchangeRate) {
       const { data: fila } = await supabaseAdmin
         .from("pending_records")
         .select("metadata")
@@ -204,10 +258,12 @@ export async function createPendingRecord(
         .maybeSingle();
       const { error: errorRnc } = await supabaseAdmin
         .from("pending_records")
-        .update({ metadata: {
+        .update({
+          metadata: {
             ...(fila?.metadata ?? {}),
             ...(clientTaxId && { clientTaxId }),
             ...(ecfTipo && { ecfTipo }),
+            ...(exchangeRate && { exchangeRate }),
             ...(archivos.length > 0 && { files: archivos }),
           },
         })
@@ -415,14 +471,80 @@ export async function archivePendingRecord(
   return searchPendingRecords({ ids: [id], includeArchived: "true" });
 }
 
+export class DocumentoNoEncontradoError extends Error {
+  constructor() {
+    super("El documento no existe o ya fue eliminado.");
+  }
+}
+
+export class DocumentoConEcfError extends Error {
+  constructor() {
+    super(
+      "Este documento tiene un e-CF emitido ante la DGII. No se puede eliminar: anúlalo con una nota de crédito.",
+    );
+  }
+}
+
+/** Quita de Storage los adjuntos que ningún otro documento sigue usando. */
+async function borrarAdjuntos(id: number, archivos: { s3Key: string }[]) {
+  for (const { s3Key } of archivos) {
+    try {
+      // Una conversión puede haber copiado la metadata: no se borra lo compartido.
+      const { count } = await supabaseAdmin
+        .from("pending_records")
+        .select("id", { count: "exact", head: true })
+        .neq("id", id)
+        .contains("metadata", { files: [{ s3Key }] });
+      if (count) continue;
+      await deleteFile(s3Key);
+    } catch (e) {
+      console.error(`adjunto ${s3Key} no eliminado:`, e);
+    }
+  }
+}
+
+/** Borra el documento con sus líneas, pagos y adjuntos. Un e-CF vivo lo impide. */
 export async function deletePendingRecord(
   id: number,
 ): Promise<V2GetPendingRecordsResponse> {
+  const { data: fila, error: errLeer } = await supabaseAdmin
+    .from("pending_records")
+    .select("id, metadata")
+    .eq("id", id)
+    .maybeSingle();
+  if (errLeer) fallar("leer documento", errLeer);
+  if (!fila) throw new DocumentoNoEncontradoError();
+
+  // Sin la tabla (migración sin aplicar) no hay e-CF que proteger.
+  const { data: ecfs, error: errEcf } = await supabaseAdmin
+    .from("ecf_documents")
+    .select("id, error, legal_status")
+    .eq("pending_record_id", id);
+  if (errEcf && errEcf.code !== "42P01" && errEcf.code !== "PGRST205") {
+    fallar("leer e-CF", errEcf);
+  }
+  const vivo = (ecfs ?? []).some(
+    (e) => !e.error && !["REJECTED", "ERROR"].includes(e.legal_status ?? ""),
+  );
+  if (vivo) throw new DocumentoConEcfError();
+  if (ecfs?.length) {
+    const { error } = await supabaseAdmin
+      .from("ecf_documents")
+      .delete()
+      .eq("pending_record_id", id);
+    if (error) fallar("eliminar e-CF descartados", error);
+  }
+
   const { error } = await supabaseAdmin
     .from("pending_records")
     .delete()
     .eq("id", id);
   if (error) fallar("eliminar documento", error);
+
+  await borrarAdjuntos(
+    id,
+    archivosValidos((fila.metadata as { files?: unknown } | null)?.files),
+  );
   await syncJournalBestEffort();
   return {
     items: [],
@@ -639,6 +761,9 @@ export async function payPendingRecordsGroup(
     groupPaymentId,
     groupInvoiceIds: reparto.map((p) => p.id),
   };
+  // En dólares cada pago lleva su equivalente en pesos con la tasa del día.
+  const esUsd = facturas[0].currency === "USD";
+  const tasaPago = esUsd ? (await getTasaDelDia()).venta : 0;
   const pagadas: PayGroupResult["pagadas"] = [];
   let resultado: PayGroupResult = { ok: true, groupPaymentId, pagadas };
 
@@ -654,6 +779,10 @@ export async function payPendingRecordsGroup(
         state: "COMPLETED",
         date: body.date,
         metadata,
+        ...(esUsd && {
+          currency: "USD" as const,
+          amountConversion: Math.round(parte.monto * tasaPago * 100) / 100,
+        }),
       });
       pagadas.push({ id: parte.id, monto: parte.monto });
     } catch (e) {

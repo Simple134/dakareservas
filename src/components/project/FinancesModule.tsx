@@ -6,6 +6,7 @@ import {
   Eye,
   Edit2,
   Trash2,
+  Archive,
   Download,
   X,
   TrendingUp,
@@ -81,6 +82,7 @@ import { ConvertModal } from "@/src/components/dashboard/ConvertModal";
 import { PayInvoiceModal } from "@/src/components/dashboard/PayInvoiceModal";
 import { generateQuotePDF } from "@/lib/generateQuotePDF";
 import { generateInvoicePDF } from "@/lib/generateInvoicePDF";
+import { fetchAdmin } from "@/src/lib/locales/fetchAdmin";
 import { useAuth } from "@/src/context/AuthContext";
 import type { Presupuesto } from "@/src/types/presupuesto";
 
@@ -154,6 +156,15 @@ interface InvoiceDisplay {
   payments?: PaymentRecord[];
 }
 
+const nombreDocumento = (tipo: string | null) =>
+  tipo === "QUOTE"
+    ? "cotización"
+    : tipo === "INVOICE"
+      ? "factura"
+      : tipo === "ORDER"
+        ? "orden"
+        : "documento";
+
 function AccionesDoc({
   invoice,
   activeTab,
@@ -161,6 +172,7 @@ function AccionesDoc({
   onPdf,
   onEditar,
   onEliminar,
+  onArchivar,
   onConvertir,
   onComprobante,
   onAdjuntar,
@@ -171,6 +183,7 @@ function AccionesDoc({
   onPdf: (i: InvoiceDisplay) => void;
   onEditar: (i: InvoiceDisplay) => void;
   onEliminar: (id: string, numero: string, tipoDoc: string) => void;
+  onArchivar: (id: string, numero: string, tipoDoc: string) => void;
   onConvertir: (id: string, numero: string) => void;
   onComprobante: (url: string, nombre?: string) => void;
   onAdjuntar: (i: InvoiceDisplay, archivos: File[]) => Promise<void>;
@@ -192,21 +205,31 @@ function AccionesDoc({
           <AccionDoc label="Editar" onClick={() => onEditar(invoice)}>
             <Edit2 className="h-4 w-4" strokeWidth={1.75} />
           </AccionDoc>
-          <AccionDoc
-            label="Eliminar"
-            tono="peligro"
-            onClick={() =>
-              onEliminar(
-                invoice.id,
-                invoice.invoiceNumber,
-                invoice.documentType,
-              )
-            }
-          >
-            <Trash2 className="h-4 w-4" strokeWidth={1.75} />
-          </AccionDoc>
+          {invoice.documentType !== "QUOTE" && (
+            <AccionDoc
+              label="Archivar"
+              onClick={() =>
+                onArchivar(
+                  invoice.id,
+                  invoice.invoiceNumber,
+                  invoice.documentType,
+                )
+              }
+            >
+              <Archive className="h-4 w-4" strokeWidth={1.75} />
+            </AccionDoc>
+          )}
         </>
       )}
+      <AccionDoc
+        label="Eliminar"
+        tono="peligro"
+        onClick={() =>
+          onEliminar(invoice.id, invoice.invoiceNumber, invoice.documentType)
+        }
+      >
+        <Trash2 className="h-4 w-4" strokeWidth={1.75} />
+      </AccionDoc>
       <AccionesAdjuntos
         archivos={invoice.attachedFiles}
         onVer={onComprobante}
@@ -351,7 +374,12 @@ export function FinancesModule({
     toChargeRecordsCount: 0,
     toPayRecordsCount: 0,
   });
-  const [kpiTotals, setKpiTotals] = useState({ toCharge: 0, toPay: 0 });
+  const [kpiTotals, setKpiTotals] = useState({
+    toCharge: 0,
+    toPay: 0,
+    toChargeUsd: 0,
+    toPayUsd: 0,
+  });
 
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedType, setSelectedType] = useState("all");
@@ -454,6 +482,7 @@ export function FinancesModule({
           isSell: isSellFilter === "all" ? "" : isSellFilter,
           elements: "10",
           page: String(activePage),
+          conSaldos: "true",
         });
         if (activeTab === "QUOTE" || activeTab === "ORDER") {
           invoiceParams.append(
@@ -483,31 +512,30 @@ export function FinancesModule({
 
         const items = invoiceData.items || [];
 
-        // KPI: uses same formula as mapErpToInvoice — no ratio, full subTotal/taxes
-        const serverToCharge = invoiceData.resume?.toCharge || 0;
-        let salesTaxes = 0;
-        let kpiToPay = 0;
-        items.forEach((inv) => {
-          if (inv.isSell !== 0) {
-            salesTaxes += inv.taxes || 0;
-          } else {
-            const isrRate = isrMap[inv.beneficiaryId] || 0;
-            let amount = inv.subTotal + inv.taxes;
-            if (isrRate >= 0.1 && isrRate < 0.3) {
-              // ITBIS totalmente retenido + ISR sobre subtotal → subTotal * (1 - isrRate)
-              amount = inv.subTotal * (1 - isrRate);
-            } else if (isrRate >= 0.3) {
-              amount = inv.subTotal + inv.taxes - inv.taxes * isrRate;
-            } else if (isrRate > 0) {
-              amount = inv.subTotal - inv.subTotal * isrRate;
-            }
-            kpiToPay += amount;
-          }
-        });
-        setKpiTotals({
-          toCharge: serverToCharge + salesTaxes,
-          toPay: kpiToPay,
-        });
+        // KPI: saldo pendiente de todas las páginas, tal como lo calcula
+        // search_pending_records sobre pending_records_computed (due_to_pay ya
+        // descuenta pagos y retención ISR, e incluye el ITBIS).
+        // `resume` suma monedas distintas en una cifra; con `saldos` el KPI
+        // muestra los pesos y, aparte, los dólares.
+        const saldo = (usd: boolean, venta: boolean) =>
+          (invoiceData.saldos ?? [])
+            .filter((s) => (s.currency === "USD") === usd && s.isSell === venta)
+            .reduce((a, s) => a + s.saldo, 0);
+        setKpiTotals(
+          invoiceData.saldos
+            ? {
+                toCharge: saldo(false, true),
+                toPay: saldo(false, false),
+                toChargeUsd: saldo(true, true),
+                toPayUsd: saldo(true, false),
+              }
+            : {
+                toCharge: invoiceData.resume?.toCharge || 0,
+                toPay: invoiceData.resume?.toPay || 0,
+                toChargeUsd: 0,
+                toPayUsd: 0,
+              },
+        );
 
         setRawInvoices(items);
         setActiveTotalPages(invoiceData.totalPages || 1);
@@ -637,6 +665,10 @@ export function FinancesModule({
     return matchesSearch && matchesType && matchesDocumentType && matchesStatus;
   });
 
+  const conUsd = (texto: string, usd: number) =>
+    usd
+      ? `${texto} · + ${new Intl.NumberFormat("es-DO", { style: "currency", currency: "USD" }).format(usd)} en dólares`
+      : texto;
   const totalSalesToCharge = kpiTotals.toCharge;
   const totalPurchasesToPay = kpiTotals.toPay;
   const pendingRecordsCount =
@@ -662,11 +694,13 @@ export function FinancesModule({
     invoiceId: string | null;
     invoiceNumber: string | null;
     documentType: string | null;
+    modo: "eliminar" | "archivar";
   }>({
     isOpen: false,
     invoiceId: null,
     invoiceNumber: null,
     documentType: null,
+    modo: "eliminar",
   });
   const [isDeleting, setIsDeleting] = useState(false);
   const [editModalState, setEditModalState] = useState<{
@@ -713,50 +747,48 @@ export function FinancesModule({
     fileName: null,
   });
 
-  const handleDeleteClick = (
-    invoiceId: string,
-    invoiceNumber: string,
-    documentType: string,
-  ) => {
-    setDeleteModalState({
-      isOpen: true,
-      invoiceId,
-      invoiceNumber,
-      documentType,
-    });
-  };
+  const abrirConfirmacion =
+    (modo: "eliminar" | "archivar") =>
+    (invoiceId: string, invoiceNumber: string, documentType: string) =>
+      setDeleteModalState({
+        isOpen: true,
+        invoiceId,
+        invoiceNumber,
+        documentType,
+        modo,
+      });
+  const handleDeleteClick = abrirConfirmacion("eliminar");
+  const handleArchiveClick = abrirConfirmacion("archivar");
 
   const handleDeleteConfirm = async () => {
     if (!deleteModalState.invoiceId) return;
+    const eliminar = deleteModalState.modo === "eliminar";
 
     setIsDeleting(true);
     try {
-      const response = await fetch(
+      const response = await (eliminar ? fetchAdmin : fetch)(
         `/api/erp/pendingRecord/${deleteModalState.invoiceId}`,
-        {
-          method: "PATCH",
-        },
+        { method: eliminar ? "DELETE" : "PATCH" },
       );
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
         console.error("Error response:", errorData);
-        throw new Error(errorData.details || "Error al eliminar el documento");
+        throw new Error(
+          errorData.error && eliminar
+            ? errorData.error
+            : errorData.details || "No se pudo completar la acción.",
+        );
       }
 
-      setDeleteModalState({
-        isOpen: false,
-        invoiceId: null,
-        invoiceNumber: null,
-        documentType: null,
-      });
+      handleDeleteCancel();
       setRefreshKey((prev) => prev + 1);
     } catch (error) {
       console.error("❌ Error deleting invoice:", error);
       alert(
         error instanceof Error
           ? error.message
-          : "Error al eliminar el documento. Por favor, intenta de nuevo.",
+          : "No se pudo completar la acción. Intenta de nuevo.",
       );
     } finally {
       setIsDeleting(false);
@@ -764,12 +796,13 @@ export function FinancesModule({
   };
 
   const handleDeleteCancel = () => {
-    setDeleteModalState({
+    setDeleteModalState((prev) => ({
+      ...prev,
       isOpen: false,
       invoiceId: null,
       invoiceNumber: null,
       documentType: null,
-    });
+    }));
   };
 
   const handleViewClick = (invoice: InvoiceDisplay) => {
@@ -1152,7 +1185,10 @@ export function FinancesModule({
               title: "Ventas por cobrar",
               value: money(totalSalesToCharge),
               icon: "TrendingUp",
-              hint: "Saldo pendiente del cliente",
+              hint: conUsd(
+                "Saldo pendiente del cliente",
+                kpiTotals.toChargeUsd,
+              ),
             }}
           />
           <KPICard
@@ -1161,7 +1197,7 @@ export function FinancesModule({
               title: "Compras por pagar",
               value: money(totalPurchasesToPay),
               icon: "Wallet",
-              hint: "Saldo pendiente a proveedores",
+              hint: conUsd("Saldo pendiente a proveedores", kpiTotals.toPayUsd),
             }}
           />
           <KPICard
@@ -1378,6 +1414,7 @@ export function FinancesModule({
                         onPdf={handleDownloadPDF}
                         onEditar={handleEditClick}
                         onEliminar={handleDeleteClick}
+                        onArchivar={handleArchiveClick}
                         onConvertir={(id, numero) =>
                           setConvertModalState({
                             isOpen: true,
@@ -1386,7 +1423,7 @@ export function FinancesModule({
                           })
                         }
                         onAdjuntar={handleAdjuntar}
-                      onComprobante={(url, nombre) =>
+                        onComprobante={(url, nombre) =>
                           setImagePreviewState({
                             isOpen: true,
                             imageUrl: url,
@@ -1488,6 +1525,7 @@ export function FinancesModule({
                             onPdf={handleDownloadPDF}
                             onEditar={handleEditClick}
                             onEliminar={handleDeleteClick}
+                            onArchivar={handleArchiveClick}
                             onConvertir={(id, numero) =>
                               setConvertModalState({
                                 isOpen: true,
@@ -1495,8 +1533,8 @@ export function FinancesModule({
                                 invoiceNumber: numero,
                               })
                             }
-                          onAdjuntar={handleAdjuntar}
-                      onComprobante={(url, nombre) =>
+                            onAdjuntar={handleAdjuntar}
+                            onComprobante={(url, nombre) =>
                               setImagePreviewState({
                                 isOpen: true,
                                 imageUrl: url,
@@ -1537,20 +1575,12 @@ export function FinancesModule({
       <ConfirmDialog
         open={deleteModalState.isOpen}
         title={
-          deleteModalState.documentType === "QUOTE"
-            ? "Eliminar cotización"
-            : "Archivar documento"
+          deleteModalState.modo === "archivar"
+            ? "Archivar documento"
+            : `Eliminar ${nombreDocumento(deleteModalState.documentType)}`
         }
         description={
-          deleteModalState.documentType === "QUOTE" ? (
-            <>
-              La cotización{" "}
-              <span className="tabular font-semibold text-ink">
-                {deleteModalState.invoiceNumber}
-              </span>{" "}
-              se borra por completo. No se puede deshacer.
-            </>
-          ) : (
+          deleteModalState.modo === "archivar" ? (
             <>
               El documento{" "}
               <span className="tabular font-semibold text-ink">
@@ -1559,15 +1589,21 @@ export function FinancesModule({
               deja de aparecer en el listado del proyecto. Sigue en el
               historial: es un documento fiscal.
             </>
+          ) : (
+            <>
+              <span className="tabular font-semibold text-ink">
+                {deleteModalState.invoiceNumber}
+              </span>{" "}
+              se borra por completo, junto con sus líneas, pagos registrados y
+              adjuntos. No se puede deshacer.
+            </>
           )
         }
         confirmLabel={
-          deleteModalState.documentType === "QUOTE" ? "Eliminar" : "Archivar"
+          deleteModalState.modo === "archivar" ? "Archivar" : "Eliminar"
         }
         pendingLabel={
-          deleteModalState.documentType === "QUOTE"
-            ? "Eliminando…"
-            : "Archivando…"
+          deleteModalState.modo === "archivar" ? "Archivando…" : "Eliminando…"
         }
         pending={isDeleting}
         onConfirm={handleDeleteConfirm}

@@ -7,6 +7,7 @@ import {
   Eye,
   Edit2,
   Trash2,
+  Archive,
   Download,
   X,
   TrendingUp,
@@ -92,6 +93,7 @@ import {
   type FacturaGrupo,
 } from "@/src/components/dashboard/PayGroupModal";
 import { ConvertModal } from "@/src/components/dashboard/ConvertModal";
+import { fetchAdmin } from "@/src/lib/locales/fetchAdmin";
 import { useAuth } from "@/src/context/AuthContext";
 import { NotaIndicador } from "@/src/components/ui/nota-indicador";
 import { supabase } from "@/src/lib/supabase/client";
@@ -192,6 +194,11 @@ function CasillaSeleccion({
   );
 }
 
+const nombreDocumento = (tipo: string | null) =>
+  ({ quote: "cotización", invoice: "factura", order: "orden" })[
+    (tipo ?? "").toLowerCase()
+  ] ?? "documento";
+
 function AccionesDocumento({
   invoice,
   enHistorial,
@@ -199,6 +206,7 @@ function AccionesDocumento({
   onPdf,
   onEditar,
   onEliminar,
+  onArchivar,
   onComprobante,
   onAdjuntar,
   onAsignarNcf,
@@ -208,7 +216,13 @@ function AccionesDocumento({
   onVer: (i: InvoiceDisplay) => void;
   onPdf: (i: InvoiceDisplay) => void;
   onEditar: (i: InvoiceDisplay) => void;
-  onEliminar: (id: string, numero: string, tipoDoc: string) => void;
+  onEliminar: (
+    id: string,
+    numero: string,
+    tipoDoc: string,
+    conNcf?: boolean,
+  ) => void;
+  onArchivar: (id: string, numero: string, tipoDoc: string) => void;
   onComprobante: (url: string, nombre?: string) => void;
   onAdjuntar: (i: InvoiceDisplay, archivos: File[]) => Promise<void>;
   onAsignarNcf: (i: InvoiceDisplay, type: TipoNcf) => void;
@@ -242,21 +256,36 @@ function AccionesDocumento({
           <AccionDoc label="Editar" onClick={() => onEditar(invoice)}>
             <Edit2 className="h-4 w-4" strokeWidth={1.75} />
           </AccionDoc>
-          <AccionDoc
-            label="Eliminar"
-            tono="peligro"
-            onClick={() =>
-              onEliminar(
-                invoice.id,
-                invoice.invoiceNumber,
-                invoice.documentType,
-              )
-            }
-          >
-            <Trash2 className="h-4 w-4" strokeWidth={1.75} />
-          </AccionDoc>
+          {invoice.documentType.toLowerCase() !== "quote" && (
+            <AccionDoc
+              label="Archivar"
+              onClick={() =>
+                onArchivar(
+                  invoice.id,
+                  invoice.invoiceNumber,
+                  invoice.documentType,
+                )
+              }
+            >
+              <Archive className="h-4 w-4" strokeWidth={1.75} />
+            </AccionDoc>
+          )}
         </>
       )}
+      <AccionDoc
+        label="Eliminar"
+        tono="peligro"
+        onClick={() =>
+          onEliminar(
+            invoice.id,
+            invoice.invoiceNumber,
+            invoice.documentType,
+            invoice.type === "sale" && invoice.hasNcf,
+          )
+        }
+      >
+        <Trash2 className="h-4 w-4" strokeWidth={1.75} />
+      </AccionDoc>
       <AccionesAdjuntos
         archivos={invoice.attachedFiles}
         onVer={onComprobante}
@@ -472,11 +501,15 @@ function InvoicesContent() {
     invoiceId: string | null;
     invoiceNumber: string | null;
     documentType: string | null;
+    modo: "eliminar" | "archivar";
+    conNcf: boolean;
   }>({
     isOpen: false,
     invoiceId: null,
     invoiceNumber: null,
     documentType: null,
+    modo: "eliminar",
+    conNcf: false,
   });
   const [isDeleting, setIsDeleting] = useState(false);
   const [viewModalState, setViewModalState] = useState<{
@@ -969,18 +1002,24 @@ function InvoicesContent() {
     }
   };
 
-  const handleDeleteClick = (
-    invoiceId: string,
-    invoiceNumber: string,
-    documentType: string,
-  ) => {
-    setDeleteModalState({
-      isOpen: true,
-      invoiceId,
-      invoiceNumber,
-      documentType,
-    });
-  };
+  const abrirConfirmacion =
+    (modo: "eliminar" | "archivar") =>
+    (
+      invoiceId: string,
+      invoiceNumber: string,
+      documentType: string,
+      conNcf = false,
+    ) =>
+      setDeleteModalState({
+        isOpen: true,
+        invoiceId,
+        invoiceNumber,
+        documentType,
+        modo,
+        conNcf,
+      });
+  const handleDeleteClick = abrirConfirmacion("eliminar");
+  const handleArchiveClick = abrirConfirmacion("archivar");
 
   const handlePayInvoice = (invoice: InvoiceDisplay) => {
     setPayModalState({
@@ -992,36 +1031,33 @@ function InvoicesContent() {
 
   const handleDeleteConfirm = async () => {
     if (!deleteModalState.invoiceId) return;
+    const eliminar = deleteModalState.modo === "eliminar";
 
     setIsDeleting(true);
     try {
-      const response = await fetch(
+      const response = await (eliminar ? fetchAdmin : fetch)(
         `/api/erp/pendingRecord/${deleteModalState.invoiceId}`,
-        {
-          method: "PATCH",
-        },
+        { method: eliminar ? "DELETE" : "PATCH" },
       );
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
         console.error("Error response:", errorData);
-        throw new Error(errorData.details || "Error al eliminar el documento");
+        throw new Error(
+          errorData.error && eliminar
+            ? errorData.error
+            : errorData.details || "No se pudo completar la acción.",
+        );
       }
 
-      // Cerrar modal y refrescar lista
-      setDeleteModalState({
-        isOpen: false,
-        invoiceId: null,
-        invoiceNumber: null,
-        documentType: null,
-      });
+      handleDeleteCancel();
       setRefreshKey((prev) => prev + 1);
     } catch (error) {
       console.error("❌ Error deleting invoice:", error);
       alert(
         error instanceof Error
           ? error.message
-          : "Error al eliminar el documento. Por favor, intenta de nuevo.",
+          : "No se pudo completar la acción. Intenta de nuevo.",
       );
     } finally {
       setIsDeleting(false);
@@ -1029,12 +1065,13 @@ function InvoicesContent() {
   };
 
   const handleDeleteCancel = () => {
-    setDeleteModalState({
+    setDeleteModalState((prev) => ({
+      ...prev,
       isOpen: false,
       invoiceId: null,
       invoiceNumber: null,
       documentType: null,
-    });
+    }));
   };
 
   const handleViewClick = (invoice: InvoiceDisplay) => {
@@ -1718,6 +1755,7 @@ function InvoicesContent() {
                         onPdf={handleDownloadPDF}
                         onEditar={handleEditClick}
                         onEliminar={handleDeleteClick}
+                        onArchivar={handleArchiveClick}
                         onAsignarNcf={handleAsignarNcf}
                         onAdjuntar={handleAdjuntar}
                         onComprobante={(url, nombre) =>
@@ -1868,6 +1906,7 @@ function InvoicesContent() {
                               onPdf={handleDownloadPDF}
                               onEditar={handleEditClick}
                               onEliminar={handleDeleteClick}
+                              onArchivar={handleArchiveClick}
                               onAsignarNcf={handleAsignarNcf}
                               onAdjuntar={handleAdjuntar}
                               onComprobante={(url, nombre) =>
@@ -1999,18 +2038,12 @@ function InvoicesContent() {
       <ConfirmDialog
         open={deleteModalState.isOpen}
         title={
-          activeTab === "QUOTE" ? "Eliminar cotización" : "Archivar documento"
+          deleteModalState.modo === "archivar"
+            ? "Archivar documento"
+            : `Eliminar ${nombreDocumento(deleteModalState.documentType)}`
         }
         description={
-          activeTab === "QUOTE" ? (
-            <>
-              La cotización{" "}
-              <span className="tabular font-semibold text-ink">
-                {deleteModalState.invoiceNumber}
-              </span>{" "}
-              se borra por completo. No se puede deshacer.
-            </>
-          ) : (
+          deleteModalState.modo === "archivar" ? (
             <>
               El documento{" "}
               <span className="tabular font-semibold text-ink">
@@ -2019,10 +2052,24 @@ function InvoicesContent() {
               deja de aparecer en el listado. No se borra: sigue en el
               historial, porque es un documento fiscal.
             </>
+          ) : (
+            <>
+              <span className="tabular font-semibold text-ink">
+                {deleteModalState.invoiceNumber}
+              </span>{" "}
+              se borra por completo, junto con sus líneas, pagos registrados y
+              adjuntos. No se puede deshacer.
+              {deleteModalState.conNcf &&
+                ` El NCF ${deleteModalState.invoiceNumber} queda sin usar en la secuencia.`}
+            </>
           )
         }
-        confirmLabel={activeTab === "QUOTE" ? "Eliminar" : "Archivar"}
-        pendingLabel={activeTab === "QUOTE" ? "Eliminando…" : "Archivando…"}
+        confirmLabel={
+          deleteModalState.modo === "archivar" ? "Archivar" : "Eliminar"
+        }
+        pendingLabel={
+          deleteModalState.modo === "archivar" ? "Archivando…" : "Eliminando…"
+        }
         pending={isDeleting}
         onConfirm={handleDeleteConfirm}
         onCancel={handleDeleteCancel}

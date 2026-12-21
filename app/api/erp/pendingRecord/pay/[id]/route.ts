@@ -20,6 +20,8 @@ export async function PATCH(
       paymentMethod: body.paymentMethod,
       accountId: body.accountId,
       amount: body.amount,
+      currency: body.currency,
+      amountConversion: body.amountConversion,
       reference: body.reference,
       description: body.description,
       state: body.state || "COMPLETED",

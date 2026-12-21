@@ -395,7 +395,7 @@ function ComprobantesPanel() {
 }
 
 export default function SettingsPage() {
-  const { user, role } = useAuth();
+  const { user, role, signOut } = useAuth();
   const [activeTab, setActiveTab] = useState<TabId>("perfil");
 
   // Perfil
@@ -637,6 +637,22 @@ export default function SettingsPage() {
               />
               <Dato label="Base de datos" value="Supabase · Postgres" />
             </div>
+          </Panel>
+        )}
+
+        {activeTab === "sistema" && (
+          <Panel
+            title="Sesión"
+            description="Cierra la sesión en este navegador."
+            footer={
+              <Button variant="outline" onClick={signOut}>
+                Cerrar sesión
+              </Button>
+            }
+          >
+            <p className="text-[0.8125rem] text-ink-2">
+              Tendrás que iniciar sesión de nuevo para volver al panel.
+            </p>
           </Panel>
         )}
       </PageBody>

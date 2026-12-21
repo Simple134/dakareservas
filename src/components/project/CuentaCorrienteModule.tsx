@@ -5,6 +5,8 @@ import { Download, Loader2 } from "lucide-react";
 import { InvoiceItem } from "@/src/types/erp";
 import { KPICard } from "@/src/components/dashboard/KPICard";
 import { Button } from "@/src/components/ui/button";
+import { ConfirmDialog } from "@/src/components/ui/confirm-dialog";
+import { fetchAdmin } from "@/src/lib/locales/fetchAdmin";
 import { EditInvoiceDialog } from "@/src/components/dashboard/EditInvoiceDialog";
 import { SearchInput } from "@/src/components/ui/search-input";
 import { NotaIndicador } from "@/src/components/ui/nota-indicador";
@@ -45,8 +47,10 @@ export interface CuentaRow {
   descripcion: string;
   /** Segunda línea de la descripción: el cliente de un local o la partida de una factura. */
   detalle?: string;
-  /** Las facturas están en DOP; un local puede venderse en USD. */
+  /** Moneda de la factura o del local. */
   moneda?: Moneda;
+  /** Pesos por US$1 de una factura en dólares (`metadata.exchangeRate`). */
+  tasa?: number;
   /** Presente solo en las filas que son un local vendido. */
   localId?: number;
   itbis: number;
@@ -89,6 +93,8 @@ function mapRow(item: InvoiceItem): CuentaRow {
     // Se guarda el ISO aparte para poder ordenar: la versión anterior ordenaba
     // por la fecha ya formateada («2/8/2026»), que como texto no ordena.
     fecha: item.date,
+    moneda: item.currency === "USD" ? "USD" : "DOP",
+    tasa: Number(item.metadata?.exchangeRate) > 0 ? Number(item.metadata?.exchangeRate) : undefined,
     descripcion: item.description || comment || "Sin descripción",
     detalle: partidaSecundaria(item.description, comment),
     itbis: item.taxes || 0,
@@ -114,8 +120,8 @@ const tiempo = (iso: string | null) => (iso ? new Date(iso).getTime() : 0);
 const monedaDe = (r: CuentaRow): Moneda => r.moneda ?? "DOP";
 
 // Los KPI y el PDF van en pesos; la tabla conserva la moneda de cada fila.
-const enPesos = (monto: number, moneda: Moneda) =>
-  moneda === "USD" ? monto * TASA_USD_DOP : monto;
+const enPesos = (monto: number, moneda: Moneda, tasa?: number) =>
+  moneda === "USD" ? monto * (tasa ?? TASA_USD_DOP) : monto;
 
 const CAMPOS = [
   "itbis",
@@ -141,7 +147,7 @@ const sumar = (filas: CuentaRow[], convertir: boolean): Sumas => {
         convertir && c === "montoAplicado" && typeof r.aplicadoDOP === "number"
           ? r.aplicadoDOP
           : convertir
-            ? enPesos(r[c], monedaDe(r))
+            ? enPesos(r[c], monedaDe(r), r.tasa)
             : r[c];
   return t;
 };
@@ -239,6 +245,35 @@ export function CuentaCorrienteModule({
       setAbriendoId(null);
     }
   }, []);
+
+  const [aEliminar, setAEliminar] = useState<CuentaRow | null>(null);
+  const [eliminando, setEliminando] = useState(false);
+
+  const confirmarEliminar = async () => {
+    if (!aEliminar?.factura) return;
+    setEliminando(true);
+    try {
+      const res = await fetchAdmin(
+        `/api/erp/pendingRecord/${aEliminar.factura.id}`,
+        { method: "DELETE" },
+      );
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || "No se pudo eliminar la factura.");
+      }
+      setAEliminar(null);
+      alActualizar();
+    } catch (error) {
+      console.error("Error al eliminar la factura:", error);
+      alert(
+        error instanceof Error
+          ? error.message
+          : "No se pudo eliminar la factura. Intenta de nuevo.",
+      );
+    } finally {
+      setEliminando(false);
+    }
+  };
 
   const alActualizar = () => {
     setRecarga((n) => n + 1);
@@ -361,15 +396,15 @@ export function CuentaCorrienteModule({
               r.descripcion,
               r.detalle,
               m === "USD" &&
-                `${moneyIn(r.montoTotal, "USD")} a RD$${TASA_USD_DOP}`,
+                `${moneyIn(r.montoTotal, "USD")} a RD$${r.tasa ?? TASA_USD_DOP}`,
             ]
               .filter(Boolean)
               .join(" · "),
-            itbis: enPesos(r.itbis, m),
-            isrRetenido: enPesos(r.isrRetenido, m),
-            montoTotal: enPesos(r.montoTotal, m),
-            montoAplicado: r.aplicadoDOP ?? enPesos(r.montoAplicado, m),
-            balancePendiente: enPesos(r.balancePendiente, m),
+            itbis: enPesos(r.itbis, m, r.tasa),
+            isrRetenido: enPesos(r.isrRetenido, m, r.tasa),
+            montoTotal: enPesos(r.montoTotal, m, r.tasa),
+            montoAplicado: r.aplicadoDOP ?? enPesos(r.montoAplicado, m, r.tasa),
+            balancePendiente: enPesos(r.balancePendiente, m, r.tasa),
           };
         }),
         totals,
@@ -674,6 +709,21 @@ export function CuentaCorrienteModule({
                               Editar
                             </Button>
                           )}
+                          {row.factura && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="text-danger"
+                              disabled={abriendoId !== null || eliminando}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setAEliminar(row);
+                              }}
+                              aria-label={`Eliminar la factura ${row.descripcion}`}
+                            >
+                              Eliminar
+                            </Button>
+                          )}
                         </TableCell>
                       </TableRow>
                     );
@@ -719,6 +769,28 @@ export function CuentaCorrienteModule({
           </>
         )}
       </section>
+
+      <ConfirmDialog
+        open={aEliminar !== null}
+        title="Eliminar factura"
+        description={
+          <>
+            <span className="tabular font-semibold text-ink">
+              {aEliminar?.descripcion || aEliminar?.factura?.id}
+            </span>{" "}
+            se borra por completo, junto con sus líneas, pagos registrados y
+            adjuntos. No se puede deshacer.
+            {isSell &&
+              aEliminar?.factura?.taxId &&
+              ` El NCF ${aEliminar.factura.taxId} queda sin usar en la secuencia.`}
+          </>
+        }
+        confirmLabel="Eliminar"
+        pendingLabel="Eliminando…"
+        pending={eliminando}
+        onConfirm={confirmarEliminar}
+        onCancel={() => setAEliminar(null)}
+      />
 
       {editando && (
         <EditInvoiceDialog

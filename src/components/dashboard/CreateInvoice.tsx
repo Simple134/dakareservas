@@ -34,6 +34,11 @@ import {
   unidadFueraDeLista,
   type LineaDePresupuesto,
 } from "@/src/components/dashboard/PartidasFactura";
+import {
+  EnPesos,
+  MonedaDocumento,
+  tasaValida,
+} from "@/src/components/dashboard/MonedaDocumento";
 import { AdjuntosPicker } from "@/src/components/dashboard/AdjuntosFactura";
 import { subirAdjuntos } from "@/src/lib/erp/adjuntos";
 import { describirFactura } from "@/src/lib/facturas/descripcion";
@@ -201,6 +206,8 @@ export function CreateInvoiceDialog({
 
   const watchElements = watch("elements");
   const watchIsSell = watch("isSell");
+  const moneda = watch("currency") === "USD" ? "USD" : "DOP";
+  const [tasaTexto, setTasaTexto] = useState("");
 
   // Fetch beneficiaries
   useEffect(() => {
@@ -497,6 +504,25 @@ export function CreateInvoiceDialog({
       valido = false;
     }
 
+    if (data.currency === "USD" && !tasaValida(tasaTexto)) {
+      setError("currency", {
+        message: "No hay tasa del día para convertir a pesos. Espera a que cargue o intenta más tarde.",
+      });
+      valido = false;
+    }
+    if (
+      data.isSell &&
+      data.currency === "USD" &&
+      data.ncfType &&
+      data.ncfType !== "NORMAL"
+    ) {
+      setError("ncfType", {
+        message:
+          "Los comprobantes electrónicos (E31/E32) solo se emiten en pesos.",
+      });
+      valido = false;
+    }
+
     if (
       data.isSell &&
       data.ncfType === "TAX_CREDIT_ELECTRONIC" &&
@@ -554,6 +580,7 @@ export function CreateInvoiceDialog({
         divisionId: data.divisionId,
         beneficiaryId: data.beneficiaryId,
         currency: data.currency,
+        ...(data.currency === "USD" && { exchangeRate: tasaValida(tasaTexto) }),
         isInstantDelivery: data.isInstantDelivery,
         date: formatDateToISO(data.date),
         dueDate: formatDateToISO(data.dueDate),
@@ -659,7 +686,7 @@ export function CreateInvoiceDialog({
   const formatCurrency = (amount: number) => {
     return new Intl.NumberFormat("es-DO", {
       style: "currency",
-      currency: "DOP",
+      currency: moneda,
       minimumFractionDigits: 2,
     }).format(amount);
   };
@@ -748,6 +775,23 @@ export function CreateInvoiceDialog({
                 className="h-10 w-full rounded-[8px] border border-rule-strong bg-paper px-3 text-[0.8125rem] text-ink placeholder:text-ink-3 transition-colors duration-[120ms] hover:border-ink-3 focus:border-gold focus:outline-2 focus:outline-offset-[-1px] focus:outline-gold disabled:cursor-not-allowed disabled:bg-paper-3 disabled:text-ink-3"
               />
             </div>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+            <MonedaDocumento
+              idBase="crear"
+              moneda={moneda}
+              onMoneda={(m) => {
+                setValue("currency", m);
+                clearErrors("currency");
+                if (m === "USD" && watch("ncfType") !== "NORMAL")
+                  setValue("ncfType", "NORMAL");
+              }}
+              tasa={tasaTexto}
+              onTasa={setTasaTexto}
+              error={errors.currency?.message as string | undefined}
+              disabled={isSubmitting}
+            />
           </div>
 
           <div className="mt-4">
@@ -1381,6 +1425,7 @@ export function CreateInvoiceDialog({
                   {formatCurrency(subtotal)}
                 </span>
               </div>
+              <EnPesos monto={subtotal} moneda={moneda} tasa={tasaTexto} />
 
               {/* {documentType !== "invoice" && (
                   <div className="flex justify-between text-sm">
@@ -1393,15 +1438,18 @@ export function CreateInvoiceDialog({
 
               {/* ITBIS — hidden for 2% since total is subtotal-only */}
               {!(isPurchaseRetention && is2Percent) && (
-                <div className="flex justify-between text-sm">
-                  <span className="text-success">
-                    {documentType === "invoice" ? "ITBIS" : "Impuestos"} (por
-                    elemento):
-                  </span>
-                  <span className="font-medium text-success">
-                    {formatCurrency(taxAmount)}
-                  </span>
-                </div>
+                <>
+                  <div className="flex justify-between text-sm">
+                    <span className="text-success">
+                      {documentType === "invoice" ? "ITBIS" : "Impuestos"} (por
+                      elemento):
+                    </span>
+                    <span className="font-medium text-success">
+                      {formatCurrency(taxAmount)}
+                    </span>
+                  </div>
+                  <EnPesos monto={taxAmount} moneda={moneda} tasa={tasaTexto} />
+                </>
               )}
 
               {/* 2%: Hide ITBIS line, show only ISR deduction */}
@@ -1460,12 +1508,18 @@ export function CreateInvoiceDialog({
                 <div className="flex justify-between">
                   <span className="text-lg font-bold text-ink">
                     {hasFullRetention ? "Total Pago" : "Total"}{" "}
-                    {documentType === "invoice" ? "" : "RD$"}:
+                    {documentType === "invoice"
+                      ? ""
+                      : moneda === "USD"
+                        ? "US$"
+                        : "RD$"}
+                    :
                   </span>
                   <span className="text-lg font-bold text-ink">
                     {formatCurrency(total)}
                   </span>
                 </div>
+                <EnPesos monto={total} moneda={moneda} tasa={tasaTexto} />
               </div>
             </div>
           </div>
@@ -1552,7 +1606,10 @@ export function CreateInvoiceDialog({
                   <label className="block text-sm font-medium text-ink-2 mb-1.5">
                     Comprobante
                   </label>
-                  <NativeSelect {...register("ncfType")}>
+                  <NativeSelect
+                    {...register("ncfType")}
+                    disabled={moneda === "USD"}
+                  >
                     <option value="NORMAL">Normal (FAC-)</option>
                     <option value="TAX_CREDIT_ELECTRONIC">
                       E31 · Crédito fiscal electrónico
@@ -1561,6 +1618,11 @@ export function CreateInvoiceDialog({
                       E32 · Consumo electrónico
                     </option>
                   </NativeSelect>
+                  {moneda === "USD" && (
+                    <p className="mt-1 text-xs text-ink-2">
+                      Los comprobantes electrónicos solo se emiten en pesos.
+                    </p>
+                  )}
                 </div>
               )}
               <div>

@@ -3,6 +3,7 @@ import {
   v2GetPendingRecords,
   createPendingRecord,
 } from "@/src/lib/erp/endpoints";
+import { saldosPorMoneda } from "@/src/lib/data/records";
 import { ErpApiError, V2GetPendingRecordsQuery } from "@/src/types/erp";
 
 export async function GET(request: NextRequest) {
@@ -33,10 +34,21 @@ export async function GET(request: NextRequest) {
       }
     });
 
+    // La lista de Finanzas pide además el saldo por moneda: `resume` mezcla monedas.
+    const conSaldos = query.conSaldos === true;
+    delete query.conSaldos;
+
     const pendingRecords = await v2GetPendingRecords(
       query as unknown as V2GetPendingRecordsQuery,
     );
-    return NextResponse.json(pendingRecords);
+    const saldos = conSaldos
+      ? await saldosPorMoneda({
+          divisionId: Number(query.divisionId),
+          type: String(query.type),
+          isSell: typeof query.isSell === "boolean" ? query.isSell : undefined,
+        })
+      : undefined;
+    return NextResponse.json({ ...pendingRecords, ...(saldos && { saldos }) });
   } catch (error: unknown) {
     console.error("❌ Error fetching v2GetPendingRecords:", error);
     return NextResponse.json(

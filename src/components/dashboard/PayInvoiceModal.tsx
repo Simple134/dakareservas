@@ -130,6 +130,13 @@ export function PayInvoiceModal({
           ? new Date(data.date).toISOString()
           : new Date().toISOString(),
         metadata,
+        currency: moneda,
+        // En dólares, lo que el pago vale en pesos el día de hoy (para el diario).
+        ...(moneda === "USD" &&
+          tasaDia && {
+            amountConversion:
+              Math.round(data.amount * tasaDia.venta * 100) / 100,
+          }),
       };
 
       const response = await fetch(`/api/erp/pendingRecord/pay/${invoice.id}`, {

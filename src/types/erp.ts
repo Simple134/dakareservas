@@ -530,6 +530,8 @@ export interface InvoiceItem {
 }
 
 export interface InvoicesResponse {
+  /** Saldo pendiente por moneda y sentido; solo si se pidió con `conSaldos`. */
+  saldos?: { currency: string; isSell: boolean; saldo: number }[];
   items: InvoiceItem[];
   totalItems: number;
   page: number;
@@ -630,7 +632,8 @@ export interface PayPendingRecordBody {
   amount?: number; // Monto a pagar (si es parcial), por defecto paga el total pendiente
   state?: "PENDING" | "COMPLETED" | "CANCELED" | "FAILED"; // Estado del pago
   reference?: string; // Referencia del pago (ej: número de cheque)
-  amountConversion?: number; // Tasa de cambio si aplica
+  currency?: "DOP" | "USD"; // Moneda del pago; sin ella se guarda como pesos
+  amountConversion?: number; // Monto del pago llevado a pesos (monto x tasa del día) si es USD
   receivedFrom?: number; // ID del beneficiario que paga
   description?: string;
   date?: string; // Fecha del pago

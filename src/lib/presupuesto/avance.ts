@@ -140,7 +140,11 @@ export function avancePorPartida({
         ? Math.min(1, Math.max(0, (Number(venta.paid) || 0) / amount))
         : 0;
     for (const el of venta.elements ?? []) {
-      const importe = aPesos(importeLinea(el), venta.currency);
+      const importe = aPesos(
+        importeLinea(el),
+        venta.currency,
+        Number(venta.metadata?.exchangeRate) || null,
+      );
       const cobrado = importe * fraccion;
       const id = resolver(el.comment);
       const destino = id ? porCategoria[id] : null;
@@ -159,7 +163,11 @@ export function avancePorPartida({
 
   for (const compra of vigentes(compras)) {
     for (const el of compra.elements ?? []) {
-      const importe = aPesos(importeLinea(el), compra.currency);
+      const importe = aPesos(
+        importeLinea(el),
+        compra.currency,
+        Number(compra.metadata?.exchangeRate) || null,
+      );
       const id = resolver(el.comment);
       const destino = id ? porCategoria[id] : null;
       if (destino) {

@@ -1,14 +1,17 @@
 import "./globals.css";
 import type { Metadata } from "next";
-import { Archivo, Geist, Geist_Mono } from "next/font/google";
+import { Geist, Geist_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import { AuthProvider } from "@/src/context/AuthContext";
 import { ErpProvider } from "@/src/context/ErpContext";
 
 // Display: grotesca de tracking cerrado. En mayúsculas espaciadas reproduce el
 // registro de los títulos de sección de dakadominicana.com.
-const archivo = Archivo({
-  weight: ["500", "600", "700"],
-  subsets: ["latin"],
+// Archivo va local (subconjunto latin, variable 500–700): Google la sirve con URLs
+// /l/font?kit=… sin extensión y next/font/google de Next 16.0.x no sabe leerlas.
+const archivo = localFont({
+  src: "./fonts/archivo-latin-500-700.woff2",
+  weight: "500 700",
   display: "swap",
   variable: "--font-archivo",
 });

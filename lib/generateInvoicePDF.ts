@@ -51,6 +51,11 @@ export async function construirInvoicePDF(data: InvoicePDFData) {
     category = "",
   } = data;
 
+  // Documento en dólares: símbolo US$ y, si hay tasa, el total en pesos.
+  const esUsd = invoice.currency === "USD";
+  const sim = esUsd ? "US$" : "RD$";
+  const tasaDoc = Number(invoice.metadata?.exchangeRate);
+
   const pdfDoc = await PDFDocument.create();
   let page = pdfDoc.addPage([612, 792]); // Carta
   const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
@@ -409,12 +414,14 @@ export async function construirInvoicePDF(data: InvoicePDFData) {
     size?: number;
     adv: number;
     dashed?: boolean;
+    /** Línea de una sola fila a todo el ancho, alineada a la derecha. */
+    nota?: string;
   };
   const filas: Fila[] = [
-    { label: "SUBTOTAL", amount: `RD$${money(subtotal)}`, adv: 15 },
+    { label: "SUBTOTAL", amount: `${sim}${money(subtotal)}`, adv: 15 },
   ];
   if (totalItbis > 0 && !is2PercentRetention) {
-    filas.push({ label: "ITBIS", amount: `RD$${money(totalItbis)}`, adv: 20 });
+    filas.push({ label: "ITBIS", amount: `${sim}${money(totalItbis)}`, adv: 20 });
   }
   let itbisRetenido = 0;
   let retentionAmount = 0;
@@ -425,18 +432,18 @@ export async function construirInvoicePDF(data: InvoicePDFData) {
       filas.push(
         {
           label: "Total Facturado",
-          amount: `RD$${money(subtotal + totalItbis)}`,
+          amount: `${sim}${money(subtotal + totalItbis)}`,
           bold: true,
           adv: 18,
         },
         {
           label: "Itbis Retenido",
-          amount: `-RD$${money(itbisRetenido)}`,
+          amount: `-${sim}${money(itbisRetenido)}`,
           adv: 18,
         },
         {
           label: `ISR Retenido (${pct})`,
-          amount: `-RD$${money(retentionAmount)}`,
+          amount: `-${sim}${money(retentionAmount)}`,
           adv: 20,
         },
       );
@@ -446,7 +453,7 @@ export async function construirInvoicePDF(data: InvoicePDFData) {
         (retentionRate >= 0.3 ? totalItbis : subtotal) * retentionRate;
       filas.push({
         label: `ISR Retenido (${pct})`,
-        amount: `-RD$${money(retentionAmount)}`,
+        amount: `-${sim}${money(retentionAmount)}`,
         adv: 20,
       });
     }
@@ -461,22 +468,28 @@ export async function construirInvoicePDF(data: InvoicePDFData) {
     { dashed: true, adv: 20 },
     {
       label: is10Percent ? "TOTAL PAGO" : "TOTAL",
-      amount: `RD$${money(finalTotal)}`,
+      amount: `${sim}${money(finalTotal)}`,
       bold: true,
       size: 11,
       adv: 15,
     },
   );
+  if (esUsd && tasaDoc > 0) {
+    filas.push({
+      nota: `Tasa: RD$${money(tasaDoc)} por US$1 · Total en pesos: RD$${money(finalTotal * tasaDoc)}`,
+      adv: 15,
+    });
+  }
   if (invoice.paid > 0) {
     filas.push({
       label: "PAGADO",
-      amount: `RD$${money(invoice.paid)}`,
+      amount: `${sim}${money(invoice.paid)}`,
       adv: 15,
     });
     if (invoice.dueToPay > 0) {
       filas.push({
         label: "PENDIENTE",
-        amount: `RD$${money(invoice.dueToPay)}`,
+        amount: `${sim}${money(invoice.dueToPay)}`,
         bold: true,
         adv: 15,
       });
@@ -496,6 +509,16 @@ export async function construirInvoicePDF(data: InvoicePDFData) {
   for (const f of filas) {
     if (f.dashed) {
       drawDashedLine(yPosition);
+    } else if (f.nota) {
+      dibujarAjustado(page, f.nota, {
+        x: margin,
+        y: yPosition,
+        width: right - margin,
+        font,
+        size: 8,
+        align: "right",
+        minSize: 6,
+      });
     } else {
       const fnt = f.bold ? fontBold : font;
       dibujarAjustado(page, f.label, {
@@ -559,7 +582,7 @@ export async function construirInvoicePDF(data: InvoicePDFData) {
             width: amountX - 8 - margin,
             color: rgb(0.3, 0.3, 0.3),
           }),
-          celdaAjustada(`RD$${money(payment.amount)}`, {
+          celdaAjustada(`${sim}${money(payment.amount)}`, {
             font,
             size: 8,
             x: amountX,

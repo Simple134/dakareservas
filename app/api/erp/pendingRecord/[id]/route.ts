@@ -4,6 +4,11 @@ import {
   deletePendingRecord,
   getPendingRecordById,
 } from "@/src/lib/erp";
+import { requireAdmin } from "@/src/lib/erp/requireAdmin";
+import {
+  DocumentoConEcfError,
+  DocumentoNoEncontradoError,
+} from "@/src/lib/data/records";
 
 /**
  * GET - Detalle de un documento con sus líneas y pagos.
@@ -85,6 +90,8 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  const rechazo = await requireAdmin(request);
+  if (rechazo) return rechazo;
   try {
     const { id } = await params;
     const recordId = parseInt(id, 10);
@@ -100,10 +107,16 @@ export async function DELETE(
       data: result,
     });
   } catch (error) {
+    if (error instanceof DocumentoNoEncontradoError) {
+      return NextResponse.json({ error: error.message }, { status: 404 });
+    }
+    if (error instanceof DocumentoConEcfError) {
+      return NextResponse.json({ error: error.message }, { status: 409 });
+    }
     console.error("❌ Error deleting pending record:", error);
     return NextResponse.json(
       {
-        error: "Failed to delete pending record",
+        error: "No se pudo eliminar el documento.",
         details: error instanceof Error ? error.message : String(error),
       },
       { status: 500 },
